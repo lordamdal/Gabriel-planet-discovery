@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "planet-agent": {
+      "command": "planet-agent",
+      "args": ["mcp"],
+      "env": {}
+    }
+  }
+}

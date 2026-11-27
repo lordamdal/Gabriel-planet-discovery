@@ -1,0 +1,11 @@
+__pycache__/
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+planet-agent-data/
+logs/
+*.npz
+.env
+.anthropic_key
+candidates_summary.csv

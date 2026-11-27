@@ -1,0 +1,9 @@
+# Known transiting planets for checking that the search recovers them.
+# Periods are approximate literature values; the cross-match step checks them against
+# the NASA Exoplanet Archive at run time. Regenerate larger, labelled lists with
+#   planet-agent benchmark build-list
+target,label,expected_period,name
+TIC 261136679,planet,6.268,pi Men c
+TIC 410153553,planet,0.4629,LHS 3844 b
+TIC 100100827,planet,0.9415,WASP-18 b
+TIC 25155310,planet,3.289,WASP-126 b
