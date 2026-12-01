@@ -9,6 +9,14 @@ plus a fixed pipeline that uses the same tools so the two can be compared fairly
 > velocities). The software refuses to label anything a new candidate unless vetting passed and
 > every core catalogue was actually checked.
 
+## Status (December 2026)
+
+Tested offline on synthetic data only: `pytest -q` passes and `planet-agent demo` gives the
+expected answers. The real-data paths (MAST downloads, archive cross-matches, centroids, the
+GPU search and live Claude API calls) have **not yet been run** and may need fixes. No planet
+candidate has been found with this code yet. The step-by-step test plan, and a prompt for the
+agent that takes it over, are in [`docs/HANDOFF.md`](docs/HANDOFF.md).
+
 ## Quick start
 
 ```bash
@@ -95,6 +103,12 @@ pytest -q      # ~3 minutes on a laptop CPU, no network; synthetic data only
   planet means TRICERATOPS (or similar) false-positive probabilities, high-resolution imaging,
   and ideally a CTOI submission to ExoFOP and community follow-up.
 - GPU BLS is a convenience for large target lists, not a scientific contribution.
+
+## Taking it over
+
+[`docs/HANDOFF.md`](docs/HANDOFF.md) is a ready-to-paste prompt for a Claude Code session on the
+cluster: what is done, what is untested, the test plan with pass criteria, and the rules
+(candidates are not discoveries, no invented numbers, no keys in the repo).
 
 ## Related work
 

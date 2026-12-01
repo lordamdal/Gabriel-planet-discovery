@@ -14,6 +14,9 @@ Rules when hunting:
 - Every number you state must come from a tool result. Check with
   `planet-agent audit <run_dir> --text your_report.md`.
 
+## Taking over or testing on the cluster
+Follow `docs/HANDOFF.md`.
+
 ## Developing
 - Install: `pip install -e ".[all]"`; tests: `pytest -q` (synthetic data, no network).
 - Source is in `src/planet_agent/`; `tools.py` is the single place tools are defined
