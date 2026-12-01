@@ -23,3 +23,5 @@ Follow `docs/HANDOFF.md`.
   (`TOOL_SPECS` + `Workspace.tool_*`). The agent, the MCP server and the pipeline all call
   `Workspace.call`, so add new tools there and in `mcp_server.py`.
 - Never hard-code API keys; the agent reads `ANTHROPIC_API_KEY` from the environment.
+- Commits are authored by the user. Never add AI co-author credit (`Co-Authored-By` trailers or
+  "Generated with" lines) to commits or pull requests in this repository.

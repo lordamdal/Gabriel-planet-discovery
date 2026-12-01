@@ -8,8 +8,8 @@ before.
 
 You are taking over **planet-agent**, a Python package for a research paper about finding
 transiting exoplanets with an AI agent. Your job is to **install it on this Slurm GPU cluster,
-test it on real TESS data, fix what breaks, and report honestly what works**. Read `README.md`,
-`docs/design.md` and `CLAUDE.md` first.
+test it on real TESS data, fix what breaks, and report honestly what works**. Read `README.md`
+(especially its **Limitations** section), `docs/design.md` and `CLAUDE.md` first.
 
 ## Ground rules
 
@@ -133,6 +133,18 @@ look at the plots, run `centroid_test`, run the agent on that star for a second 
 freeze predictions with `preregister_transits` before any new sector is examined. Report each
 one to the user as a candidate with its evidence and the follow-up it needs (TRICERATOPS,
 high-resolution imaging, CTOI submission). Don't submit anything yourself.
+
+## Limitations to keep in view
+
+The README's **Limitations** section lists what the code cannot do (long periods, blends within
+a pixel, uncalibrated thresholds, catalogue gaps, LLM variability). When you test, check whether
+each one shows up in real data, and update that section with what you find. Don't remove a
+limitation unless a test shows it no longer applies.
+
+## Commits
+
+Commit as the user. Do not add any AI co-author credit: no `Co-Authored-By` trailer and no
+"Generated with" line in commits or pull requests. The user's university asked for this.
 
 ## What to send back to the user
 
