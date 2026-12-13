@@ -56,7 +56,7 @@ def _cfg(a) -> SearchConfig:
                          ("min_sde", "min_sde"), ("window", "detrend_window_days"),
                          ("author", "author"), ("exptime", "exptime")):
         v = getattr(a, k_cli, None)
-        if v not in (None, False):
+        if v is not None and v is not False:   # not `in (None, False)`: 0 == False would drop --exptime 0
             kw[k_cfg] = v
     if getattr(a, "durations", None):
         kw["durations_hours"] = tuple(float(x) for x in a.durations.split(","))

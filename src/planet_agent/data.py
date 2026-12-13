@@ -292,6 +292,10 @@ def fetch_lightcurve(target: str | int, cache_dir: Path, mission: str = "TESS",
                 "file": Path(fn).name if fn else None,
                 "data_release": lc.meta.get("DATA_REL"), "procver": lc.meta.get("PROCVER"),
                 "origin": lc.meta.get("ORIGIN"), "n_points": int(len(lc)),
+                # measured from the data: "exptime" above is what was requested, and the direct
+                # FFI download does not filter on it
+                "cadence_s": (round(float(np.median(np.diff(lc.time.value))) * 86400.0, 1)
+                              if len(lc) > 1 else None),
             }
             if fn and Path(fn).exists():
                 entry["sha256"] = sha256_file(fn)

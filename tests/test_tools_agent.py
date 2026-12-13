@@ -143,3 +143,10 @@ def test_agent_stops_on_refusal(cfg, planet_lc):
     fc = FakeClient([([], "refusal")])
     out = run_agent("x", cfg, client=fc, synthetic={"SYN-P": planet_lc})
     assert out["stop_reason"] == "refusal"
+
+
+def test_cli_keeps_zero_valued_flags(tmp_path):
+    """--exptime 0 (any cadence) used to be dropped because 0 == False."""
+    from planet_agent.cli import _cfg
+    c = _cfg(NS(home=str(tmp_path), exptime=0, author="TESS-SPOC", offline=False))
+    assert c.exptime == 0 and c.author == "TESS-SPOC"
