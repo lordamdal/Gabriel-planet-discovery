@@ -89,9 +89,12 @@ def canonical_target(target: str | int) -> str:
     return f"TIC {tic}" if tic is not None else str(target).strip()
 
 
-def _cache_key(target: str, mission: str, author: str, exptime, sectors) -> str:
+def _cache_key(target: str, mission: str, author: str, exptime, sectors,
+               flux_column: str = "pdcsap_flux") -> str:
     s = "all" if not sectors else "-".join(str(x) for x in sorted(sectors))
-    return re.sub(r"[^A-Za-z0-9_.-]+", "_", f"{target}_{mission}_{author}_{exptime}_{s}")
+    # the default flux column keeps the old key, so existing caches stay valid
+    fc = "" if flux_column == "pdcsap_flux" else f"_{flux_column}"
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", f"{target}_{mission}_{author}_{exptime}_{s}{fc}")
 
 
 TESS_SPOC_URL = ("https://archive.stsci.edu/hlsps/tess-spoc/s{s:04d}/target/{a}/{b}/{c}/{d}/"
@@ -214,7 +217,7 @@ def fetch_lightcurve(target: str | int, cache_dir: Path, mission: str = "TESS",
                      offline: bool = False, progress=None) -> LightCurveData:
     """Fetch (or read from cache) all matching light curves for a target and stitch them."""
     target = canonical_target(target)
-    key = _cache_key(target, mission, author, exptime, sectors)
+    key = _cache_key(target, mission, author, exptime, sectors, flux_column)
     cached = Path(cache_dir) / "lightcurves" / f"{key}.npz"
     if cached.exists():
         lc = LightCurveData.load(cached)

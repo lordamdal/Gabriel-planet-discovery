@@ -162,3 +162,10 @@ def test_nearby_known_signal_is_a_blend(tmp_path, monkeypatch):
     assert r["matches"] and abs(r["matches"][0]["sep_arcmin"] - 1.46) < 0.02
     x = {"catalogs": {"nearby_known": r}, "is_known": True}
     assert classify({"verdict": "passes_automated_vetting"}, x) == "astrophysical_false_positive"
+
+
+def test_cache_key_depends_on_flux_column():
+    from planet_agent.data import _cache_key
+    a = _cache_key("TIC 1", "TESS", "SPOC", 120, None)
+    assert a == "TIC_1_TESS_SPOC_120_all"                     # unchanged for existing caches
+    assert _cache_key("TIC 1", "TESS", "SPOC", 120, None, "sap_flux") != a
