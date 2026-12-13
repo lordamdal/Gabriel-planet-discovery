@@ -65,8 +65,34 @@ def flatten(lc: LightCurveData, window_days: float = 0.75, method: str = "biweig
         trend = _running_median(lc.time, lc.flux, window_days)
         flat = lc.flux / trend
     good = np.isfinite(flat) & np.isfinite(trend)
-    out = LightCurveData(lc.target, lc.time[good], flat[good], lc.flux_err[good] / trend[good],
+    err = lc.flux_err[good] / trend[good]
+    err, scales = calibrate_errors(flat[good], err, lc.sector[good])
+    out = LightCurveData(lc.target, lc.time[good], flat[good], err,
                          lc.sector[good], provenance=lc.provenance, meta=dict(lc.meta))
     info = {"method": used, "window_days": window_days, "n_dropped_edges": int((~good).sum()),
-            "flat_scatter_ppm": round(float(np.std(flat[good]) * 1e6), 1)}
+            "flat_scatter_ppm": round(float(np.std(flat[good]) * 1e6), 1),
+            "error_scale_per_sector": scales}
     return out, trend, info
+
+
+def calibrate_errors(flux, err, sector):
+    """Scale each sector's flux errors up to the measured point-to-point scatter.
+
+    Pipeline errors are often smaller than the real scatter of the detrended flux, which
+    inflates every SNR. The scatter is a robust MAD, so transits barely affect it. Errors
+    are only ever increased, never reduced.
+    """
+    err = err.copy()
+    scales = {}
+    for s in np.unique(sector):
+        m = sector == s
+        if m.sum() < 100:
+            continue
+        f = flux[m]
+        scatter = 1.4826 * np.median(np.abs(f - np.median(f)))
+        med = np.median(err[m])
+        k = float(scatter / med) if med > 0 else 1.0
+        k = max(1.0, k) if np.isfinite(k) else 1.0
+        err[m] *= k
+        scales[str(int(s))] = round(k, 3)
+    return err, scales

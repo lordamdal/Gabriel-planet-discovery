@@ -46,7 +46,35 @@ def max_duration_days(period, rho_star_solar, rp_over_rs=0.0):
     return float(period / np.pi * np.arcsin(min(x, 1.0)))
 
 
-def individual_events(lc, period, t0, duration):
+def red_noise_beta(lc, duration, period=None, t0=None):
+    """Time-averaging beta factor (Pont, Zucker & Queloz 2006).
+
+    Out-of-transit flux is averaged in bins one transit duration long. With white noise the
+    scatter of the bin means is median(err)/sqrt(n); correlated noise (stellar variability,
+    systematics left by detrending) makes it larger. beta = observed / expected, at least 1.
+    Multiplying a transit-length box uncertainty by beta makes it honest about red noise.
+    """
+    t, f, e = lc.time, lc.flux, lc.flux_err
+    if period is not None and t0 is not None:
+        keep = np.abs(_phase(t, period, t0)) > duration
+        t, f, e = t[keep], f[keep], e[keep]
+    if len(t) < 50 or duration <= 0:
+        return 1.0
+    idx = np.floor((t - t.min()) / duration).astype(np.int64)
+    n = np.bincount(idx)
+    s = np.bincount(idx, weights=f)
+    good = n >= max(3, 0.5 * np.median(n[n > 0]))
+    if good.sum() < 10:
+        return 1.0
+    means = s[good] / n[good]
+    observed = 1.4826 * np.median(np.abs(means - np.median(means)))
+    expected = np.median(np.median(e) / np.sqrt(n[good]))
+    if not np.isfinite(observed) or expected <= 0:
+        return 1.0
+    return float(max(1.0, observed / expected))
+
+
+def individual_events(lc, period, t0, duration, beta: float = 1.0):
     ph = _phase(lc.time, period, t0)
     inn = np.abs(ph) < duration / 2
     near = (np.abs(ph) > duration) & (np.abs(ph) < 3 * duration)
@@ -60,19 +88,23 @@ def individual_events(lc, period, t0, duration):
         fi, ei = _wmean(lc.flux[mi], lc.flux_err[mi])
         fo, eo = _wmean(lc.flux[mo], lc.flux_err[mo])
         d = fo - fi
-        de = np.hypot(ei, eo)
+        de = np.hypot(ei, eo) * beta
         out.append({"epoch": int(e), "mid_time": float(t0 + e * period), "depth": d,
                     "depth_err": de, "snr": d / de, "n_points": int(mi.sum())})
     return out
 
 
 def secondary_search(lc, period, t0, duration):
-    """Deepest box dip at any phase away from the primary transit."""
+    """Deepest box dip at any phase away from the primary transit.
+
+    Each trial depth is compared with the scatter of depths over all trial phases
+    (a robust, data-driven noise level that includes correlated noise), not only with the
+    formal photometric error, which shrinks with the number of points and ignores red noise.
+    """
     ph = _phase(lc.time, period, t0) / period          # -0.5..0.5
     q = duration / period
     centres = np.arange(-0.5, 0.5, q / 2)
-    best = {"phase": None, "depth": 0.0, "depth_err": None, "snr": 0.0, "n_trials": 0}
-    n_trials = 0
+    trials = []
     for c in centres:
         if abs(c) < 1.5 * q or abs(abs(c) - 1) < 1.5 * q:
             continue
@@ -83,11 +115,22 @@ def secondary_search(lc, period, t0, duration):
             continue
         fi, ei = _wmean(lc.flux[mi], lc.flux_err[mi])
         fo, eo = _wmean(lc.flux[mo], lc.flux_err[mo])
-        dep, de = fo - fi, np.hypot(ei, eo)
-        n_trials += 1
-        if dep / de > best["snr"]:
-            best = {"phase": float(c % 1), "depth": dep, "depth_err": de, "snr": dep / de}
-    best["n_trials"] = n_trials
+        trials.append((float(c % 1), fo - fi, float(np.hypot(ei, eo))))
+    best = {"phase": None, "depth": 0.0, "depth_err": None, "snr": 0.0, "n_trials": len(trials),
+            "empirical_sigma": None, "formal_err_median": None}
+    if not trials:
+        return best
+    ph_, dep_, err_ = (np.array(x) for x in zip(*trials))
+    centre = float(np.median(dep_))
+    emp = float(1.4826 * np.median(np.abs(dep_ - centre))) if len(dep_) >= 8 else 0.0
+    eff = np.maximum(err_, emp)
+    snr = (dep_ - centre) / eff
+    i = int(np.argmax(snr))
+    best.update({"empirical_sigma": emp, "formal_err_median": float(np.median(err_)),
+                 "baseline_depth": centre})
+    if snr[i] > 0:
+        best.update({"phase": float(ph_[i]), "depth": float(dep_[i] - centre), "depth_err": float(eff[i]),
+                     "snr": float(snr[i])})
     return best
 
 
@@ -127,6 +170,29 @@ def _check(name, value, threshold, passed, meaning, kind):
             "passed": None if passed is None else bool(passed), "meaning": meaning, "kind": kind}
 
 
+LEO_BIN_MINUTES = 10.0
+
+
+def bin_for_leo(time, raw, flux, flux_err, minutes: float = LEO_BIN_MINUTES):
+    """Average 2-minute cadences into 10-minute bins for LEO-Vetter.
+
+    LEO-Vetter's thresholds were calibrated on 10-minute / 200-second full-frame-image
+    light curves, and its SES/MES step is a Python loop over every cadence, so multi-year
+    2-minute light curves (~4e5 points) take minutes per signal. Binning keeps it in its
+    calibrated regime and makes it ~25x faster. Our own tests still use the unbinned data.
+    """
+    w = minutes / 1440.0
+    idx = np.floor((time - time[0]) / w).astype(np.int64)
+    n = np.bincount(idx)
+    ok = n > 0
+    full = n[ok].max() if ok.any() else 0
+    keep = n >= max(1, 0.5 * full)
+    def mean(x):
+        return np.bincount(idx, weights=x)[keep] / n[keep]
+    err = np.sqrt(np.bincount(idx, weights=flux_err ** 2)[keep]) / n[keep]
+    return mean(time), mean(raw), mean(flux), err
+
+
 def run_leo_vetter(raw_lc: LightCurveData, flat_lc: LightCurveData, signal: dict, star: dict):
     try:
         from leo_vetter import thresholds as th
@@ -141,7 +207,12 @@ def run_leo_vetter(raw_lc: LightCurveData, flat_lc: LightCurveData, signal: dict
               "e_mass": star["e_mass"], "rho": star["rho"], "u1": float(u1), "u2": float(u2)}
         # align raw flux to the flattened cadences
         raw = np.interp(flat_lc.time, raw_lc.time, raw_lc.flux)
-        tce = TCELightCurve(st["tic"], flat_lc.time, raw, flat_lc.flux, flat_lc.flux_err,
+        lt, lf, le = flat_lc.time, flat_lc.flux, flat_lc.flux_err
+        cadence_min = float(np.median(np.diff(lt)) * 1440) if len(lt) > 1 else 0.0
+        binned = cadence_min < 0.9 * LEO_BIN_MINUTES and len(lt) > 20000
+        if binned:
+            lt, raw, lf, le = bin_for_leo(lt, raw, lf, le)
+        tce = TCELightCurve(st["tic"], lt, raw, lf, le,
                             signal["period"], signal["t0"], signal["duration"])
         with contextlib.redirect_stdout(io.StringIO()), np.errstate(all="ignore"), \
                 warnings.catch_warnings():
@@ -165,6 +236,8 @@ def run_leo_vetter(raw_lc: LightCurveData, flat_lc: LightCurveData, signal: dict
         keep = ["MES", "SHP", "MS1", "MS2", "MS3", "CHI", "SWEET", "ASYM", "DMM", "V_shape",
                 "Rp", "Rp_err", "N_transit", "chases", "max_SES"]
         return to_jsonable({"available": True, "thresholds": "LEO-Vetter defaults",
+                            "input_cadence_minutes": LEO_BIN_MINUTES if binned else round(cadence_min, 2),
+                            "n_points": int(len(lt)),
                             "fails": fails, "metrics": {k: m.get(k) for k in keep if k in m}})
     except Exception as e:
         return {"available": True, "error": f"LEO-Vetter could not run: {e}"}
@@ -189,7 +262,8 @@ def vet_signal(raw_lc: LightCurveData, flat_lc: LightCurveData, signal: dict, st
                          signal.get("n_transits_observed", 0) >= min_tr,
                          "Number of separate transits with data", "false_alarm"))
 
-    events = individual_events(flat_lc, P, t0, dur)
+    beta = red_noise_beta(flat_lc, dur, P, t0)
+    events = individual_events(flat_lc, P, t0, dur, beta=beta)
     if events:
         snr2 = np.array([max(e["snr"], 0) ** 2 for e in events])
         frac = float(snr2.max() / snr2.sum()) if snr2.sum() > 0 else 1.0
@@ -201,8 +275,9 @@ def vet_signal(raw_lc: LightCurveData, flat_lc: LightCurveData, signal: dict, st
         mean_d = np.sum(depths / errs ** 2) / np.sum(1 / errs ** 2)
         chi2 = float(np.sum(((depths - mean_d) / errs) ** 2) / max(len(depths) - 1, 1))
         checks.append(_check("depth_consistency_chi2", round(chi2, 2), 3.0, chi2 < 3.0,
-                             "Reduced chi-square of individual transit depths (should agree; "
-                             "disagreement points to systematics or a binary)", "caution"))
+                             "Reduced chi-square of individual transit depths, errors scaled by "
+                             f"the red-noise factor beta={beta:.2f} (should agree; disagreement "
+                             "points to systematics or a binary)", "caution"))
 
     do, deo = _pair(signal.get("depth_odd"))
     de, dee = _pair(signal.get("depth_even"))
@@ -212,14 +287,16 @@ def vet_signal(raw_lc: LightCurveData, flat_lc: LightCurveData, signal: dict, st
                              "Odd and even transits differ: sign of an eclipsing binary at twice "
                              "the period", "false_positive"))
 
+    sec = secondary_search(flat_lc, P, t0, dur)
     dp = np.array(_pair(signal.get("depth_phased_secondary")))
     if np.isfinite(dp).all() and dp[1] > 0:
-        s05 = dp[0] / dp[1]
+        err05 = max(dp[1], sec.get("empirical_sigma") or 0.0)
+        s05 = (dp[0] - (sec.get("baseline_depth") or 0.0)) / err05
         checks.append(_check("secondary_at_phase_0.5_sigma", round(float(s05), 2), sec_sig,
                              s05 < sec_sig,
-                             "Dip half an orbit after the transit (circular orbit); a significant "
-                             "one suggests an eclipsing binary", "false_positive"))
-    sec = secondary_search(flat_lc, P, t0, dur)
+                             "Dip half an orbit after the transit (circular orbit), over the larger "
+                             "of its formal error and the scatter of dips at all phases; a "
+                             "significant one suggests an eclipsing binary", "false_positive"))
     thr = look_elsewhere_threshold(sec_sig, sec["n_trials"])
     checks.append(_check("secondary_any_phase_sigma", round(float(sec["snr"]), 2), round(thr, 2),
                          sec["snr"] < thr,
@@ -287,5 +364,5 @@ def vet_signal(raw_lc: LightCurveData, flat_lc: LightCurveData, signal: dict, st
     return to_jsonable({
         "signal_id": signal.get("id"), "verdict": verdict, "failed_false_alarm_tests": fa,
         "failed_false_positive_tests": fp, "cautions": cautions, "checks": checks, "leo_vetter": leo,
-        "implied_radius_earth": rp, "secondary": sec, "individual_events": events, "notes": notes,
+        "implied_radius_earth": rp, "secondary": sec, "red_noise_beta": beta, "individual_events": events, "notes": notes,
     })

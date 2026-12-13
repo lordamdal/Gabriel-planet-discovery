@@ -118,7 +118,7 @@ def test_agent_loop_with_fake_client(cfg, planet_lc):
                 summary="looks good")], "tool_use"),                       # must be refused
         ([_tool(7, "report_candidate", target=T, signal_id="s1", classification="inconclusive",
                 summary="catalogues unavailable")], "tool_use"),
-        ([_Block(type="text", text="SYN-P s1: inconclusive; period 2.37 d. Invented SNR 4321.7.")], "end_turn"),
+        ([_Block(type="text", text="SYN-P s1: inconclusive; period 2.37 d. Invented SNR 98765.4.")], "end_turn"),
     ]
     fc = FakeClient(script)
     out = run_agent("Search SYN-P.", cfg, client=fc, synthetic={T: planet_lc}, max_turns=10)
@@ -130,7 +130,7 @@ def test_agent_loop_with_fake_client(cfg, planet_lc):
     req = fc.requests[0]
     assert req["thinking"] == {"type": "adaptive"} and req["model"] == cfg_model()
     # the invented number is caught by the audit
-    assert "4321.7" in {u["value"] for u in out["grounding_audit"]["ungrounded"]}
+    assert "98765.4" in {u["value"] for u in out["grounding_audit"]["ungrounded"]}
     assert out["usage"]["input_tokens"] == 700
 
 

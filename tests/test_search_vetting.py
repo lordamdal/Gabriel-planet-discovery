@@ -53,3 +53,63 @@ def test_period_harmonics():
     assert period_match(1.185, 2.37) == 0.5
     assert period_match(3.1, 2.37) is None
     assert period_match(2.0, None) is None
+
+
+def _red_noise_lc(eb=None, seed=3):
+    """Planet or EB plus correlated (AR(1), ~3 h) noise that the formal errors do not describe."""
+    from planet_agent.synthetic import make_lightcurve
+    planets = () if eb else ({"period": 3.1, "t0": 2001.0, "duration": 0.1, "depth": 1500e-6},)
+    lc = make_lightcurve("SYN-RED", n_sectors=4, noise_ppm=300, variability_ppm=0, planets=planets,
+                         eclipsing_binary=eb, seed=seed)
+    rng = np.random.default_rng(seed)
+    dt = np.diff(lc.time, prepend=lc.time[0])
+    phi = np.exp(-dt / 0.12)
+    red = np.zeros(len(lc.time))
+    for i in range(1, len(red)):
+        red[i] = phi[i] * red[i - 1] + np.sqrt(1 - phi[i] ** 2) * rng.normal(0, 250e-6)
+    lc.flux = lc.flux + red
+    return lc
+
+
+def test_red_noise_beta():
+    from planet_agent.synthetic import make_lightcurve
+    from planet_agent.vetting import red_noise_beta
+    white = make_lightcurve("SYN-W", n_sectors=2, noise_ppm=500, variability_ppm=0, seed=1)
+    assert red_noise_beta(white, 0.1) < 1.2
+    assert red_noise_beta(_red_noise_lc(), 0.1, 3.1, 2001.0) > 2.0
+
+
+def test_secondary_test_robust_to_red_noise_but_catches_eb():
+    from planet_agent.vetting import look_elsewhere_threshold, secondary_search
+    lc = _red_noise_lc()
+    sec = secondary_search(lc, 3.1, 2001.0, 0.1)
+    thr = look_elsewhere_threshold(3.0, sec["n_trials"])
+    assert sec["empirical_sigma"] > 2 * sec["formal_err_median"]   # formal errors are too small
+    assert sec["snr"] < thr                                          # so a planet is not rejected
+    eb = _red_noise_lc(eb={"period": 3.1, "t0": 2001.0, "duration": 0.1,
+                           "depth_primary": 0.01, "depth_secondary": 0.002})
+    sec = secondary_search(eb, 3.1, 2001.0, 0.1)
+    assert sec["snr"] > look_elsewhere_threshold(3.0, sec["n_trials"])
+    assert abs(sec["phase"] - 0.5) < 0.05
+
+
+def test_leo_binning():
+    from planet_agent.vetting import bin_for_leo
+    t = np.arange(0, 10, 2 / 1440)
+    f = 1 + np.random.default_rng(0).normal(0, 1e-3, len(t))
+    e = np.full_like(t, 1e-3)
+    bt, br, bf, be = bin_for_leo(t, f, f, e)
+    assert 0.18 < len(bt) / len(t) < 0.22
+    assert np.allclose(be, 1e-3 / np.sqrt(5), rtol=0.05)
+    assert abs(bf.mean() - f.mean()) < 1e-5
+
+
+def test_errors_calibrated_to_scatter():
+    from planet_agent.detrend import calibrate_errors
+    rng = np.random.default_rng(0)
+    f = 1 + rng.normal(0, 2e-3, 20000)
+    sec = np.repeat([1, 2], 10000)
+    e = np.where(sec == 1, 1e-3, 4e-3)          # sector 1 underestimated, sector 2 overestimated
+    out, k = calibrate_errors(f, e, sec)
+    assert abs(k["1"] - 2.0) < 0.1 and k["2"] == 1.0
+    assert np.allclose(out[sec == 2], 4e-3)      # never reduced
