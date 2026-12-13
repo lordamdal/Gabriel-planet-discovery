@@ -8,7 +8,8 @@ step) or from the job logs. Cluster: Slurm, GPU nodes with NVIDIA L40S (orcaga01
 
 - `pip install -e ".[all]"` plus the CUDA build of torch in a venv (system Python is 3.9; the
   package needs 3.10+).
-- `pytest -q`: 14 original tests pass; 23 after the additions listed below.
+- `pytest -q`: 14 original tests pass; 27 after the additions listed below. (On Orca run the
+  suite on a compute node: the login node's memory limit kills it.)
 - `planet-agent demo` on an L40S node: "Demo result matches the known answers."
   (`20261213T142454Z-demo`).
 - `doctor`: the MAST probe used the bare API endpoint, which always answers HTTP 500; it now
@@ -81,14 +82,148 @@ No `ANTHROPIC_API_KEY` was provided. Not attempted.
   from the MAST file tree (SPOC 2-min and TESS-SPOC FFI), with retries; stellar parameters are
   fetched once in bulk (`prefetch --stars-only`). Commit d061e13.
 
-## 7. Real search — in progress
+## 7. Real search: first campaign finished
 
-Target lists (reproducible; sources and checksums in each `.meta.json`):
+### Target lists
 
-- `targets/search_s01-13.txt`: 200 stars with SPOC 2-min data in >= 6 of sectors 1-13,
-  Tmag 8-11, not TOIs, CTOIs or confirmed-planet hosts (pool of 5,423).
-- `targets/search_s01-13_b.txt`: the next 800 of the same pool.
-- `targets/ffi_mdwarfs_s01-13.txt`: 361 M dwarfs (Teff 2700-4000 K, Tmag 10-13.5) with TESS-SPOC
-  FFI light curves in >= 8 of sectors 1-13, not 2-min targets, TOIs, CTOIs or hosts.
+Reproducible; the query, source files, pool size and SHA-256 are in each `.meta.json`.
 
-Results are added below as the runs finish.
+| List | Stars | Selection |
+|---|---|---|
+| `targets/search_s01-13.txt` | 200 | SPOC 2-min data in >= 6 of sectors 1-13, Tmag 8-11, not a TOI, CTOI or confirmed-planet host (pool 5,423) |
+| `targets/search_s01-13_b.txt` | 800 | the next 800 of the same pool (`--skip 200`, no overlap) |
+| `targets/ffi_mdwarfs_s01-13.txt` | 361 | Teff 2700-4000 K, Tmag 10-13.5, TIC dwarfs near the south ecliptic pole, TESS-SPOC FFI light curves in >= 8 of sectors 1-13, not 2-min targets, TOIs, CTOIs or hosts |
+
+### Runs
+
+All on GPU (Slurm arrays, `short` partition, `slurm/hunt_array.sbatch`), BLS, default thresholds
+(SDE >= 9, SNR >= 7.1, >= 3 transits), all sectors available at run time, not only 1-13.
+Counts are signals reported by `summary.json`; one star can give several signals.
+
+| Name (run dirs `*-<name>-batch-*`) | Job | Stars | Signals | False alarm | Astrophys. FP | new_candidate | Target errors |
+|---|---|---|---|---|---|---|---|
+| `s01-13` (code before 15a5cc1-d061e13; superseded) | 320470 | 190 of 200 | 402 | 260 | 142 | 0 | 2 (+2 tasks lost to the quota) |
+| `s01-13v2` (same 200 stars, fixed code) | 320687 | 200 | 344 | 261 | 83 | 0 | 2 |
+| `usp-a` (same 200, 0.2-1 d, short durations) | 320689 | 200 | 323 | 251 | 72 | 0 | 0 |
+| `s01-13b` (800 stars) | 320805 | 800 | 1,422 | 1,076 | 345 | 1 | 1 |
+| `mdw-ffi` (361 M dwarfs, `--author TESS-SPOC`) | 320806 | 361 | 673 | 579 | 93 | 1 | 14 |
+
+The fixed vetting code cut astrophysical-false-positive labels on the same 200 stars from 142
+to 83 (`s01-13` vs `s01-13v2`), mostly real red noise that the old formal errors called
+secondary eclipses. Target errors are almost all CUDA out-of-memory on the BLS grid (2.5-3 GB
+allocations; 12 of the 14 in `mdw-ffi`) and one MAST failure; those stars were not searched
+and must be rerun before the survey can be called complete.
+
+`s01-13b` and `mdw-ffi` started before the nearby-known check (807c276) existed; their
+survivors were re-checked with it afterwards (devtools `review.py`, same function).
+
+### What survived, and what was done with it
+
+Survivors = `new_candidate`, or at most one failed test. Every one was looked at by hand.
+
+- **TIC 55452503** (`s01-13b`, P 17.7076 d, 351 ppm, SNR 17.2): labelled `new_candidate` by the
+  run. The nearby-known check finds TOI 336.01 on TIC 55452495, 1.46' away, at the same period;
+  TFOPWG dispositions it as a false positive. Our star is contaminated by the neighbour's
+  signal: a blend, not a new signal. This case is why the check was added; with it the pipeline
+  classifies the signal as `astrophysical_false_positive`.
+- **TIC 287402009** (P 6.8392 d, 345 ppm, SNR 41.7): fails only LEO-Vetter odd/even. Twice the
+  period is close to the TESS orbit (13.7 d) and the odd/even difference is a timing offset:
+  systematic.
+- **TIC 364589064, 382636263** (`leo:unphysical_duration`), **373846934, 237969900**
+  (`leo:non_unique`, 0.5 d): durations too long for the star, or sinusoidal variability.
+- **Low-SNR signals failing only `leo:chi`** (TIC 349647797, 349273158, 150390543, 382029368,
+  260003329): the per-transit depths are not consistent enough. Two were followed up with
+  independent checks (devtools `deepcheck.py`: per-season depths, SAP vs PDCSAP flux, depth at
+  400 random phases; `redetrend.py`: detrending windows 0.75/1.5/2.5 d and a fresh search).
+  Their classification stays `false_alarm`; the checks below are not part of the pipeline.
+  - TIC 382029368 (P 24.13875 d, 214 ppm, SNR 7.7): PDCSAP seasons agree, but SAP flux gives
+    121 ppm and year 1 alone 40 +- 62 ppm; with 1.5 d and 2.5 d windows the period is no longer
+    the top peak (27.19 d and 39.29 d instead). Dropped.
+  - TIC 260003329 (P 6.5318 d, 38 ppm at 0.75 d, Teff 6051 K, R* 2.83): the period comes back
+    as the top peak with every window, and depth and SNR grow with the window (38 ppm / 8.3,
+    56 / 11.9, 66 / 14.0 when folded at the original period), as expected if the 0.75 d window
+    was partly removing a long, 8 h transit. Depth at random phases: 0 of 400 as deep. Still
+    marginal: LEO-Vetter MES 7.4 and chi fail at the default window, and three faint Gaia stars
+    lie 29-35" away. A sub-threshold signal of interest, not a candidate; needs a centroid test.
+- Signals inspected by eye in `s01-13v2` / `usp-a` and dismissed: TIC 306736789 (0.508 d,
+  delta Scuti pulsation), TIC 309702975 (variability), TIC 231088021 (0.569 d, 36 ppm,
+  sinusoidal).
+
+### TIC 32154846: the one survivor still open
+
+Run `20261213T195309Z-mdw-ffi-batch-0012-of-0036`, classification `new_candidate` (passed every
+pipeline test, LEO-Vetter included; no TOI, CTOI, confirmed planet or TESS EB on the star or,
+re-checked afterwards, within 3'). It is a **candidate**, not a planet.
+
+| | |
+|---|---|
+| Star | M dwarf, Teff 3816 +- 157 K, R* 0.549 R_sun, M* 0.545 M_sun, Tmag 12.45, Gaia DR3 4669174056901226624 (RUWE 1.06) |
+| Data | TESS-SPOC FFI light curves, 28 sectors (1-13, 27-39, 65-69) |
+| Signal | P 16.106874 d, T0 1332.3204 BTJD, duration 1.5 h, depth 854 ppm, SNR 8.3, SDE 21.4, 40 transits with data |
+| Implied radius | 1.75 R_earth (no dilution correction) |
+| Pipeline tests | odd/even 0.72 sigma, secondary at phase 0.5 -0.7 sigma, any phase 3.52 (limit 4.19), depth chi2 1.02, duration/density 0.47 |
+
+Independent checks (devtools; not part of the pipeline):
+
+- **Per season** (`deepcheck.py`), PDCSAP: 984 +- 183 ppm (sectors 1-13), 927 +- 164 (27-39),
+  718 +- 339 (65-69). SAP flux, which skips the PDC correction: 897 +- 177, 923 +- 161,
+  967 +- 348; all sectors 918 ppm vs 926 ppm PDCSAP. The dip is in each year and in both fluxes.
+- **Random phases**: 0 of 400 folds at random phases are as deep (PDCSAP null std 116 ppm,
+  deepest 482 ppm; SAP 128 and 553 ppm).
+- **Detrending** (`redetrend.py`): with 0.75, 1.5 and 2.5 d windows a fresh search returns
+  16.10687 d as the top peak each time (854, 892, 871 ppm; SNR 8.3, 8.7, 8.5).
+- **Pixel position** (`tesscut_centroid.py`, new): TESSCut 11x11 FFI cutouts, 38 sectors with
+  usable transits, difference images placed on a common sky grid and fitted with a PSF.
+  Out-of-transit light is centred 2" from the TIC position (method sanity check). Result
+  **inconclusive**: the free position fit lands 63" away, but the same fit at 30 random phases
+  lands anywhere in the cutout with similar or larger chi2 differences, so it is dominated by
+  pixel systematics (chi2/dof 4.7). The dimming amplitude at the target position is 3.3 sigma
+  above the random-phase spread (11.2 vs 0.2 +- 3.3), consistent with an on-target signal but
+  not enough to exclude the five Gaia neighbours 25-37" away (G 18.0-20.6; each would need an
+  eclipse of 6-64%).
+
+Still needed before anything is submitted (ask the user first): a working centroid or
+pixel-level test (e.g. per-pixel depth maps, or TESS-SPOC/QLP data validation if available),
+a statistical validation (TRICERATOPS), high-resolution imaging, frozen transit predictions
+(`preregister_transits`), and an ExoFOP check by a person. With a 16 d period and 1.5 h
+transits, a ground-based transit observation of an M dwarf at Tmag 12.4 needs about a
+millimagnitude precision.
+
+
+## 8. What the process taught us (for the methods section)
+
+1. **Vetting against formal errors fails on real TESS data.** With hundreds of thousands of
+   points, formal errors shrink until red noise looks like a secondary eclipse or an odd/even
+   difference; a strong known planet (pi Men c) was rejected as a binary. Noise must be measured
+   from the data (robust scatter of trial depths across phases, red-noise beta, per-sector error
+   calibration, Birge ratio for per-transit depths). Thresholds were left unchanged.
+2. **Known-planet recovery is a required gate, not a demo.** Four known planets exposed five
+   separate bugs (rejection by noise, inflated SNR, missing long durations, duplicate reports,
+   an odd/even false alarm) before any new star was searched.
+3. **Catalogue checks must include neighbours.** The only `new_candidate` in the 2-min search
+   was a known false positive on a star 1.46' away. Checking the target's own TIC is not enough.
+4. **A catalogue that cannot be reached must count as "not checked".** The TESS EB catalogue
+   was silently unreachable (CDS 404) until a mirror fallback was added; the report gate treated
+   it as unavailable, never as "no match", which is the intended behaviour.
+5. **Infrastructure dominates the effort.** The real failures were disk quota (full
+   periodograms, 31 MB each), the MAST search API under 40 parallel jobs, GPU memory on large
+   grids, and a CLI flag silently dropped (`--exptime 0`, because `0 == False`). Every run
+   stores what it was asked to do in `manifest.json`, and data records now also store the
+   cadence measured from the data, so such mistakes can be seen afterwards.
+6. **The GPU makes the search cheap; vetting and follow-up are the cost.** One BLS pass over
+   1.8 million periods took 111 s for pi Men (391,703 points) on an L40S; the CPU run of the
+   same star did not finish in ~2 h 15 min. The final campaign's four arrays (1,361 different
+   stars, plus the USP pass over 200 of them) ran between 16:40 and 20:55 UTC on 13 December
+   2026; the human time went into reviewing the survivors listed in section 7.
+7. **Survivor yield.** Of 2,762 signals in the final campaign (`s01-13v2`, `usp-a`, `s01-13b`,
+   `mdw-ffi`), 2 got `new_candidate`: one was a blend (TIC 55452503), the other (TIC 32154846)
+   is still open after the checks above.
+
+## Commits on branch `cluster-gpu-search` (not pushed)
+
+15a5cc1 vetting noise from data, error calibration, LEO binning · bee5a1b web UI, doctor,
+batch names · 76c9727 / 3ffb67a target-list builders and lists · 4f8c3b9 EB catalogue mirrors ·
+06cf333 per-period durations, duplicates, odd/even Birge · fc454f0 small periodograms, node-local
+cache · d061e13 direct MAST downloads, retries, bulk star fetch · 807c276 nearby-known blends ·
+3c38708 cache key includes flux column · f4da799 web UI loads detail on demand · 7a1740d
+`--exptime 0` and measured cadence.
