@@ -121,3 +121,13 @@ def test_parse_tess_eb_tsv():
            "0300560295\t 20.5887760\t 0.044\t10.776\n0000000042\t\t 0.9\t9.0\n")
     d = _parse_tess_eb(txt)
     assert d[300560295][0]["period"] == 20.588776 and d[42][0]["period"] is None
+
+
+def test_decimated_periodogram_keeps_peak():
+    from planet_agent.search import decimate_spectrum
+    p = np.linspace(0.5, 40, 1_000_000)
+    pw = np.random.default_rng(0).random(len(p))
+    pw[123457] = 50.0
+    d = decimate_spectrum({"period": p, "power": pw, "power_detrended": pw})
+    assert len(d["period"]) == 20000 and int(d["n_original"]) == len(p)
+    assert d["power"].max() == 50.0 and d["period"][d["power"].argmax()] == p[123457]

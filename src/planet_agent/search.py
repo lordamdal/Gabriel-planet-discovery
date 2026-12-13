@@ -133,6 +133,28 @@ def _search_tls(lc, min_period, max_period, seed, t0_clock):
     })
 
 
+def decimate_spectrum(spec: dict, n_keep: int = 20000) -> dict:
+    """Shrink a periodogram for storage, keeping the highest point in each of n_keep bins.
+
+    Full spectra of multi-year light curves have millions of periods (~30 MB each). Peaks,
+    which are all that plots and later inspection use, are kept exactly; the full spectrum
+    can be recomputed from the cached light curve and the run's settings.
+    """
+    period = np.asarray(spec["period"], float)
+    n = len(period)
+    if n <= 2 * n_keep:
+        return {k: np.asarray(v) for k, v in spec.items()}
+    power = np.asarray(spec["power"], float)
+    edges = np.linspace(0, n, n_keep + 1).astype(int)
+    idx = np.array([a + int(np.argmax(power[a:b])) for a, b in zip(edges[:-1], edges[1:]) if b > a])
+    out = {"period": period[idx]}
+    for k, v in spec.items():
+        if k != "period":
+            out[k] = np.asarray(v)[idx].astype(np.float32)
+    out["n_original"] = np.array(n)
+    return out
+
+
 def iterative_search(lc: LightCurveData, max_signals=3, min_sde=9.0, save_dir: Path | None = None,
                      prefix="s", mask_factor: float = 3.0, **kw) -> list[dict]:
     """Find up to ``max_signals`` signals, masking each one before searching again.
@@ -152,7 +174,7 @@ def iterative_search(lc: LightCurveData, max_signals=3, min_sde=9.0, save_dir: P
         if save_dir is not None:
             save_dir.mkdir(parents=True, exist_ok=True)
             p = save_dir / f"periodogram_{lc.target.replace(' ', '')}_{sig['id']}.npz"
-            np.savez_compressed(p, **{k: np.asarray(v) for k, v in spec.items()})
+            np.savez_compressed(p, **decimate_spectrum(spec))
             sig["periodogram_file"] = str(p)
         sig["_spectrum"] = spec
         sig["above_threshold"] = bool(sig["sde"] >= min_sde)

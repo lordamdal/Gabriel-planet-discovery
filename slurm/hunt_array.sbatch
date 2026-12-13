@@ -18,6 +18,16 @@ LIST=${1:?usage: sbatch --array=0-N slurm/hunt_array.sbatch TARGET_LIST}
 mkdir -p logs
 source "${PLANET_AGENT_VENV:-$HOME/planet-agent/.venv}/bin/activate"
 export PLANET_AGENT_HOME=${PLANET_AGENT_HOME:-$PWD/planet-agent-data}
+# PLANET_AGENT_LOCAL_CACHE=1: download light curves to node-local disk and delete them at the
+# end (for clusters whose shared home has a small quota; needs internet on compute nodes).
+if [ -n "${PLANET_AGENT_LOCAL_CACHE:-}" ]; then
+  export PLANET_AGENT_CACHE="${TMPDIR:-/tmp}/planet-agent-${SLURM_JOB_ID:-$$}-${SLURM_ARRAY_TASK_ID:-0}"
+  mkdir -p "$PLANET_AGENT_CACHE"
+  trap 'rm -rf "$PLANET_AGENT_CACHE"' EXIT
+  # reuse the small shared catalogue cache (TOI/CTOI/EB tables)
+  [ -d "$PLANET_AGENT_HOME/cache/catalogs" ] && cp -r "$PLANET_AGENT_HOME/cache/catalogs" "$PLANET_AGENT_CACHE/" || true
+  export PLANET_AGENT_ONLINE=1
+fi
 # Offline by default (uses the prefetched cache). Set PLANET_AGENT_ONLINE=1 if nodes have internet.
 OFFLINE_FLAG="--offline"
 [ -n "${PLANET_AGENT_ONLINE:-}" ] && OFFLINE_FLAG=""

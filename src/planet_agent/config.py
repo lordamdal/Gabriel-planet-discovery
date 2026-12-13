@@ -49,7 +49,9 @@ class SearchConfig:
 
     @property
     def cache_dir(self) -> Path:
-        p = Path(self.home) / "cache"
+        # PLANET_AGENT_CACHE puts downloads elsewhere, e.g. node-local disk in Slurm jobs,
+        # while runs (results) stay under home.
+        p = Path(os.environ.get("PLANET_AGENT_CACHE") or Path(self.home) / "cache")
         p.mkdir(parents=True, exist_ok=True)
         return p
 
