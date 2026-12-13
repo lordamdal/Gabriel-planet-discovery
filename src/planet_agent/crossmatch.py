@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
 import time
 from pathlib import Path
 
@@ -55,7 +56,9 @@ def _cached(cache_dir: Path, name: str, max_age_h: float, fetch):
             "%Y-%m-%dT%H:%M:%SZ", time.gmtime(p.stat().st_mtime))}
     txt = fetch()
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(txt)
+    tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")   # atomic: parallel Slurm tasks share the cache
+    tmp.write_text(txt)
+    os.replace(tmp, p)
     return txt, {"cached_file": str(p), "retrieved_utc": utcnow()}
 
 
@@ -103,22 +106,56 @@ def check_ctoi(tic: int, period: float, cache_dir: Path) -> dict:
             "ctois": out, "matches": [m for m in out if m["harmonic"] is not None]}
 
 
+VIZIER_MIRRORS = ("vizier.cds.unistra.fr", "vizier.cfa.harvard.edu")
+
+
+def _fetch_tess_eb_table() -> str:
+    """Whole Prsa+ 2022 catalogue (~4600 rows) as TSV; tries VizieR mirrors in turn."""
+    errors = []
+    for host in VIZIER_MIRRORS:
+        url = (f"https://{host}/viz-bin/asu-tsv?-source={TESS_EB_VIZIER}&-out.max=unlimited"
+               "&-out=TIC,Per,Morph,Tmag")
+        try:
+            txt = _http_get(url, timeout=120)
+            if "\tPer" in txt or "TIC\tPer" in txt:
+                return f"# source: {url}\n" + txt
+            errors.append(f"{host}: unexpected response")
+        except Exception as e:  # noqa: BLE001 - try the next mirror
+            errors.append(f"{host}: {type(e).__name__}: {e}")
+    raise RuntimeError("all VizieR mirrors failed: " + "; ".join(errors))
+
+
+def _parse_tess_eb(txt: str) -> dict[int, list[dict]]:
+    out: dict[int, list[dict]] = {}
+    header = None
+    for line in txt.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        cols = [c.strip() for c in line.split("\t")]
+        if header is None:
+            header = cols
+            continue
+        if not cols[0] or not cols[0].isdigit():
+            continue                      # units and dashes rows
+        d = dict(zip(header, cols))
+        try:
+            per = float(d.get("Per") or "nan")
+        except ValueError:
+            per = float("nan")
+        morph = d.get("Morph")
+        out.setdefault(int(d["TIC"]), []).append(
+            {"period": per if per == per else None,
+             "morph": float(morph) if morph not in (None, "") else None})
+    return out
+
+
 def check_tess_eb(tic: int, period: float, cache_dir: Path) -> dict:
-    from astroquery.vizier import Vizier
-    v = Vizier(columns=["**"], row_limit=50)
-    res = v.query_constraints(catalog=TESS_EB_VIZIER, TIC=str(tic))
-    rows = []
-    for tab in res:
-        for r in tab:
-            d = {c: (r[c].item() if hasattr(r[c], "item") else r[c]) for c in tab.colnames}
-            pk = next((d[c] for c in d if c.lower() in ("per", "period", "p")), None)
-            try:
-                pk = float(pk)
-            except (TypeError, ValueError):
-                pk = None
-            rows.append({"period": pk, "harmonic": period_match(period, pk) if pk else None})
+    txt, meta = _cached(cache_dir, "tess_ebs_prsa2022.tsv", 24 * 30, _fetch_tess_eb_table)
+    rows = _parse_tess_eb(txt).get(int(tic), [])
+    for r in rows:
+        r["harmonic"] = period_match(period, r["period"]) if r["period"] else None
     return {"status": "checked", "source": f"VizieR {TESS_EB_VIZIER} (Prsa+ 2022, sectors 1-26)",
-            "retrieved_utc": utcnow(), "n_rows": len(rows), "rows": rows,
+            "retrieved_utc": meta.get("retrieved_utc", utcnow()), "n_rows": len(rows), "rows": rows,
             "matches": [r for r in rows if r["harmonic"] is not None],
             "in_catalog": len(rows) > 0}
 

@@ -113,3 +113,11 @@ def test_errors_calibrated_to_scatter():
     out, k = calibrate_errors(f, e, sec)
     assert abs(k["1"] - 2.0) < 0.1 and k["2"] == 1.0
     assert np.allclose(out[sec == 2], 4e-3)      # never reduced
+
+
+def test_parse_tess_eb_tsv():
+    from planet_agent.crossmatch import _parse_tess_eb
+    txt = ("# source: test\nTIC\tPer\tMorph\tTmag\n \td\t \tmag\n------\t---\t---\t---\n"
+           "0300560295\t 20.5887760\t 0.044\t10.776\n0000000042\t\t 0.9\t9.0\n")
+    d = _parse_tess_eb(txt)
+    assert d[300560295][0]["period"] == 20.588776 and d[42][0]["period"] is None
