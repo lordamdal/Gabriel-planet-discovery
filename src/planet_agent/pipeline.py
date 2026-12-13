@@ -64,7 +64,7 @@ def summarize_signal(ws: Workspace, target: str, sid: str, classification: str) 
 
 def hunt_target(ws: Workspace, target: str, crossmatch: bool = True, plots: bool = True) -> dict:
     name = canonical_target(target)
-    out = {"target": name, "signals_reported": [], "signals_below_threshold": []}
+    out = {"target": name, "signals_reported": [], "signals_below_threshold": [], "signals_duplicate": []}
     r = ws.call("fetch_light_curve", {"target": name})
     if not r["ok"]:
         return {**out, "status": "error", "error": r["error"]}
@@ -78,6 +78,9 @@ def hunt_target(ws: Workspace, target: str, crossmatch: bool = True, plots: bool
     for s in r["signals"]:
         if not s.get("above_threshold"):
             out["signals_below_threshold"].append(s)
+            continue
+        if s.get("duplicate_of"):         # residue of an earlier signal at the same period
+            out["signals_duplicate"].append(s)
             continue
         sid = s["id"]
         ws.call("vet_signal", {"target": name, "signal_id": sid})

@@ -51,6 +51,8 @@ def main():
     ap.add_argument("--tmag", type=float, nargs=2, default=(8.0, 11.0))
     ap.add_argument("--n", type=int, default=200)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--skip", type=int, default=0, help="skip the first N stars of the shuffled pool "
+                                                        "(draw a later, non-overlapping slice)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
@@ -89,7 +91,7 @@ def main():
                   and t not in tois and t not in hosts and t not in ctois)
     meta["pool_size"] = len(pool)
     random.Random(a.seed).shuffle(pool)
-    pick = sorted(pool[:a.n], key=lambda t: -len(seen[t]))
+    pick = sorted(pool[a.skip:a.skip + a.n], key=lambda t: -len(seen[t]))
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("".join(f"TIC {t}\n" for t in pick))

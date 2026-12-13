@@ -65,7 +65,10 @@ def search_once(lc: LightCurveData, min_period=0.5, max_period=None, durations_h
     if max_period is None:
         max_period = min(baseline / 2.0, 40.0)
     max_period = min(max_period, baseline)          # cannot find longer periods
-    durations = np.array([h / 24 for h in durations_hours if h / 24 < min_period * 0.5])
+    from .bls import MAX_DUTY_CYCLE
+    # Each duration is only tried at periods where it is physically plausible (bls_binned);
+    # here we just drop durations too long for every period in the range.
+    durations = np.array([h / 24 for h in durations_hours if h / 24 <= MAX_DUTY_CYCLE * max_period])
     if len(durations) == 0:
         durations = np.array([min_period * 0.1])
     if max_period <= min_period:
@@ -77,7 +80,7 @@ def search_once(lc: LightCurveData, min_period=0.5, max_period=None, durations_h
 
     periods = frequency_grid(baseline, min_period, max_period, durations.min(), oversample)
     xp, device = get_backend(backend)
-    if xp is np and backend in ("auto", "cpu"):
+    if xp is np and backend in ("auto", "cpu") and durations.max() < min_period * MAX_DUTY_CYCLE:
         from astropy.timeseries import BoxLeastSquares
         bls = BoxLeastSquares(lc.time, lc.flux, lc.flux_err)
         res = bls.power(periods, durations, objective="likelihood")
@@ -131,8 +134,13 @@ def _search_tls(lc, min_period, max_period, seed, t0_clock):
 
 
 def iterative_search(lc: LightCurveData, max_signals=3, min_sde=9.0, save_dir: Path | None = None,
-                     prefix="s", **kw) -> list[dict]:
-    """Find up to ``max_signals`` signals, masking each one before searching again."""
+                     prefix="s", mask_factor: float = 3.0, **kw) -> list[dict]:
+    """Find up to ``max_signals`` signals, masking each one before searching again.
+
+    A signal at the same period as an earlier one (or a simple multiple of it) is
+    residue of that signal, not a new one; it is marked ``duplicate_of``.
+    """
+    from .crossmatch import period_match
     signals = []
     work = lc
     for i in range(max_signals):
@@ -148,10 +156,13 @@ def iterative_search(lc: LightCurveData, max_signals=3, min_sde=9.0, save_dir: P
             sig["periodogram_file"] = str(p)
         sig["_spectrum"] = spec
         sig["above_threshold"] = bool(sig["sde"] >= min_sde)
+        dup = next((s["id"] for s in signals if period_match(sig["period"], s["period"]) is not None), None)
+        if dup:
+            sig["duplicate_of"] = dup
         signals.append(sig)
         if not sig["above_threshold"]:
             break
-        m = transit_mask(work.time, sig["period"], sig["t0"], sig["duration"], factor=2.0)
+        m = transit_mask(work.time, sig["period"], sig["t0"], sig["duration"], factor=mask_factor)
         work = LightCurveData(work.target, work.time[~m], work.flux[~m], work.flux_err[~m],
                               work.sector[~m], provenance=work.provenance, meta=work.meta)
     return signals

@@ -1,0 +1,77 @@
+{
+  "retrieved_utc": "2026-12-13T15:26:54Z",
+  "args": {
+    "sectors": "1-13",
+    "min_sectors": 6,
+    "tmag": [
+      8.0,
+      11.0
+    ],
+    "n": 800,
+    "seed": 1,
+    "skip": 200,
+    "out": "targets/search_s01-13_b.txt"
+  },
+  "sources": {
+    "S001": {
+      "url": "https://tess.mit.edu/public/target_lists/2m/all_targets_S001_v1.csv",
+      "sha256": "baea1b11782e1fb7082e19e0677e2a0d53e5478bbc94c83b3e23385ed32acf91"
+    },
+    "S002": {
+      "url": "https://tess.mit.edu/public/target_lists/2m/all_targets_S002_v1.csv",
+      "sha256": "e67a035d7d1b55c85a54e725b8e69b14071ecb4e25c09e3ed10e6dee5f64531d"
+    },
+    "S003": {
+      "url": "https://tess.mit.edu/public/target_lists/2m/all_targets_S003_v1.csv",
+      "sha256": "4b323c92c1dad49eadb7c399f93c9e545986213d3807016d6d60913e15968df0"
+    },
+    "S004": {
+      "url": "https://tess.mit.edu/public/target_lists/2m/all_targets_S004_v1.csv",
+      "sha256": "54a69172bc4387b3f032cb05b329629b2019fed2552b3ae53a4c35d72bbcc92d"
+    },
+    "S005": {
+      "url": "https://tess.mit.edu/public/target_lists/2m/all_targets_S005_v1.csv",
+      "sha256": "002cccee92fdbefb9936ea4635e91c78fb8f5e1d89dc05ea76fc33d808886e28"
+    },
+    "S006": {
+      "url": "https://tess.mit.edu/public/target_lists/2m/all_targets_S006_v1.csv",
+      "sha256": "96a8a466ba7456ea521515b9d22d1e27c0f46d582e5bce5f4366c80c8ffd2665"
+    },
+    "S007": {
+      "url": "https://tess.mit.edu/public/target_lists/2m/all_targets_S007_v1.csv",
+      "sha256": "78144956331f6e41ba1487663532560c844930acb65f0f2d9697e6334f51a7a4"
+    },
+    "S008": {
+      "url": "https://tess.mit.edu/public/target_lists/2m/all_targets_S008_v1.csv",
+      "sha256": "951a3055b5199d5fa005df5cedc1c6144de199d3de2044c508874e94cd7820cc"
+    },
+    "S009": {
+      "url": "https://tess.mit.edu/public/target_lists/2m/all_targets_S009_v1.csv",
+      "sha256": "6bceeab1e9deaed834df636113e26f8b45118108822853b80efaa2a303fb59eb"
+    },
+    "S010": {
+      "url": "https://tess.mit.edu/public/target_lists/2m/all_targets_S010_v1.csv",
+      "sha256": "bd31c5bb5f861df26ee411b0572b18972d3f5da4cf4782b67e5f3298b3b1b2af"
+    },
+    "S011": {
+      "url": "https://tess.mit.edu/public/target_lists/2m/all_targets_S011_v1.csv",
+      "sha256": "1b98810a78786a8bc1c9f7366feae87fdf5e71fdc9a405e4550bb9d3925ef772"
+    },
+    "S012": {
+      "url": "https://tess.mit.edu/public/target_lists/2m/all_targets_S012_v1.csv",
+      "sha256": "2bf16fdb7b8520d0fad19122a8043f9240ee379b0306c13b494b50399f5ebd2b"
+    },
+    "S013": {
+      "url": "https://tess.mit.edu/public/target_lists/2m/all_targets_S013_v1.csv",
+      "sha256": "b52f6334520c3e9db485f5279b56d5ca8189dfe3d48534d5b643d90f12220c5c"
+    }
+  },
+  "excluded": {
+    "toi_stars": 7841,
+    "confirmed_hosts": 4569,
+    "ctoi_stars": 4936
+  },
+  "pool_size": 5423,
+  "n": 800,
+  "sha256": "6c8027154e0c176a886eff18fb037045e5d6ec86f429b0996b978602312955db"
+}

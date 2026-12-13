@@ -420,7 +420,8 @@ NEXT_STEPS = {
 
 def _summ(s: dict) -> dict:
     keys = ("id", "method", "period", "t0", "duration_hours", "depth", "depth_err", "snr", "sde",
-            "n_transits_observed", "above_threshold", "backend", "n_periods_searched", "runtime_s")
+            "n_transits_observed", "above_threshold", "duplicate_of", "backend", "n_periods_searched",
+            "runtime_s")
     out = {k: s.get(k) for k in keys if k in s}
     if "depth" in out and out["depth"] is not None:
         out["depth_ppm"] = round(out["depth"] * 1e6, 1)

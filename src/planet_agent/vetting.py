@@ -263,6 +263,7 @@ def vet_signal(raw_lc: LightCurveData, flat_lc: LightCurveData, signal: dict, st
                          "Number of separate transits with data", "false_alarm"))
 
     beta = red_noise_beta(flat_lc, dur, P, t0)
+    birge = 1.0
     events = individual_events(flat_lc, P, t0, dur, beta=beta)
     if events:
         snr2 = np.array([max(e["snr"], 0) ** 2 for e in events])
@@ -274,6 +275,17 @@ def vet_signal(raw_lc: LightCurveData, flat_lc: LightCurveData, signal: dict, st
         errs = np.array([e["depth_err"] for e in events])
         mean_d = np.sum(depths / errs ** 2) / np.sum(1 / errs ** 2)
         chi2 = float(np.sum(((depths - mean_d) / errs) ** 2) / max(len(depths) - 1, 1))
+        # Excess scatter of transit depths around separate odd and even means (Birge ratio).
+        # Sector-to-sector systematics (e.g. different crowding corrections) inflate it; a real
+        # odd/even difference does not, because each parity has its own mean.
+        par = np.array([e["epoch"] % 2 for e in events])
+        if len(events) >= 6 and (par == 0).sum() >= 2 and (par == 1).sum() >= 2:
+            resid = np.empty_like(depths)
+            for k in (0, 1):
+                m = par == k
+                mu = np.sum(depths[m] / errs[m] ** 2) / np.sum(1 / errs[m] ** 2)
+                resid[m] = (depths[m] - mu) / errs[m]
+            birge = float(max(1.0, np.sqrt(np.sum(resid ** 2) / (len(depths) - 2))))
         checks.append(_check("depth_consistency_chi2", round(chi2, 2), 3.0, chi2 < 3.0,
                              "Reduced chi-square of individual transit depths, errors scaled by "
                              f"the red-noise factor beta={beta:.2f} (should agree; disagreement "
@@ -282,10 +294,11 @@ def vet_signal(raw_lc: LightCurveData, flat_lc: LightCurveData, signal: dict, st
     do, deo = _pair(signal.get("depth_odd"))
     de, dee = _pair(signal.get("depth_even"))
     if np.isfinite([do, deo, de, dee]).all() and deo > 0 and dee > 0:
-        s = abs(do - de) / np.hypot(deo, dee)
+        s = abs(do - de) / (np.hypot(deo, dee) * beta * birge)
         checks.append(_check("odd_even_depth_sigma", round(float(s), 2), oe_sig, s < oe_sig,
-                             "Odd and even transits differ: sign of an eclipsing binary at twice "
-                             "the period", "false_positive"))
+                             f"Odd and even transits differ (errors scaled by red-noise beta={beta:.2f} "
+                             f"and transit-to-transit excess scatter {birge:.2f}): sign of an "
+                             "eclipsing binary at twice the period", "false_positive"))
 
     sec = secondary_search(flat_lc, P, t0, dur)
     dp = np.array(_pair(signal.get("depth_phased_secondary")))
@@ -364,5 +377,6 @@ def vet_signal(raw_lc: LightCurveData, flat_lc: LightCurveData, signal: dict, st
     return to_jsonable({
         "signal_id": signal.get("id"), "verdict": verdict, "failed_false_alarm_tests": fa,
         "failed_false_positive_tests": fp, "cautions": cautions, "checks": checks, "leo_vetter": leo,
-        "implied_radius_earth": rp, "secondary": sec, "red_noise_beta": beta, "individual_events": events, "notes": notes,
+        "implied_radius_earth": rp, "secondary": sec, "red_noise_beta": beta,
+        "depth_scatter_birge": birge, "individual_events": events, "notes": notes,
     })

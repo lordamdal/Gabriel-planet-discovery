@@ -42,11 +42,16 @@ def get_backend(name: str = "auto"):
     return np, "cpu (numpy)"
 
 
+MAX_DUTY_CYCLE = 0.15   # longest transit allowed, as a fraction of the period
+
+
 def bls_binned(time, flux, flux_err, periods, durations, n_bins: int | None = None,
-               backend: str = "auto", chunk: int | None = None):
+               backend: str = "auto", chunk: int | None = None, max_duty: float = MAX_DUTY_CYCLE):
     """Return dict with per-period best power, depth, duration and t0.
 
     power is delta chi-square of a box dip relative to a flat line (dips only).
+    A duration is only tried at periods where it is at most ``max_duty`` of the orbit,
+    so short trial periods do not force long durations out of the whole search.
     """
     xp, device = get_backend(backend)
     t = np.asarray(time, float)
@@ -104,7 +109,7 @@ def bls_binned(time, flux, flux_err, periods, durations, n_bins: int | None = No
                 k = np.maximum(np.round(d / P * n_bins).astype(np.int64), 1)[:, None]
                 Win = np.take_along_axis(cw, j + k, 1) - cw[:, :n_bins]
                 Sin = np.take_along_axis(cwy, j + k, 1) - cwy[:, :n_bins]
-                valid = (Win > 0) & (Win < W) & (Sin < 0)
+                valid = (Win > 0) & (Win < W) & (Sin < 0) & (d <= max_duty * Pt)
                 with np.errstate(divide="ignore", invalid="ignore"):
                     power = np.where(valid, Sin ** 2 / (Win * (1 - Win / W)), 0.0)
                 jb = power.argmax(axis=1)
@@ -137,7 +142,7 @@ def bls_binned(time, flux, flux_err, periods, durations, n_bins: int | None = No
                 k = xp.clamp(xp.round(d / Pc * n_bins).long(), min=1)[:, None]
                 Win = xp.gather(cw, 1, j + k) - cw[:, :n_bins]
                 Sin = xp.gather(cwy, 1, j + k) - cwy[:, :n_bins]
-                valid = (Win > 0) & (Win < W) & (Sin < 0)
+                valid = (Win > 0) & (Win < W) & (Sin < 0) & (d <= max_duty * Pt)
                 power = xp.where(valid, Sin ** 2 / (Win * (1 - Win / W)).clamp(min=1e-300),
                                  xp.zeros_like(Sin))
                 pb, jb = power.max(1)

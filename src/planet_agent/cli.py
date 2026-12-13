@@ -58,6 +58,8 @@ def _cfg(a) -> SearchConfig:
         v = getattr(a, k_cli, None)
         if v not in (None, False):
             kw[k_cfg] = v
+    if getattr(a, "durations", None):
+        kw["durations_hours"] = tuple(float(x) for x in a.durations.split(","))
     if os.environ.get("PLANET_AGENT_OFFLINE") == "1":
         kw["offline"] = True
     return SearchConfig(**kw)
@@ -341,6 +343,8 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--method", choices=["bls", "tls"], help="search method (default bls)")
             sp.add_argument("--seed", type=int)
             sp.add_argument("--min-period", type=float)
+            sp.add_argument("--durations", help="trial durations in hours, comma-separated "
+                                                "(default 0.75,1,1.5,2,3,4,6,8)")
             sp.add_argument("--max-period", type=float)
             sp.add_argument("--max-signals", type=int)
             sp.add_argument("--min-sde", type=float)
