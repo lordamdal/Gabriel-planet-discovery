@@ -202,11 +202,15 @@ def cmd_agent(a) -> int:
 
 def cmd_prefetch(a) -> int:
     from . import crossmatch as xm
-    from .data import fetch_lightcurve, fetch_star, parse_tic
+    from .data import fetch_lightcurve, fetch_star, parse_tic, prefetch_stars
     cfg = _cfg(a)
     cfg.offline = False
     bad = 0
     targets = _targets(a)
+    if a.stars_only:
+        tics = [t for t in (parse_tic(x) for x in targets) if t is not None]
+        say(str(prefetch_stars(tics, cfg.cache_dir, progress=progress)))
+        return 0
     for i, t in enumerate(targets, 1):
         try:
             lc = fetch_lightcurve(t, cfg.cache_dir, mission=cfg.mission, author=cfg.author,
@@ -389,6 +393,8 @@ def build_parser() -> argparse.ArgumentParser:
     common(sp)
     targets(sp)
     sp.add_argument("--no-catalogs", action="store_true")
+    sp.add_argument("--stars-only", action="store_true",
+                    help="only look up stellar parameters (bulk TIC query) into the cache")
     sp.set_defaults(fn=cmd_prefetch)
 
     sp = sub.add_parser("batch", help="one chunk of a target list (Slurm arrays)")

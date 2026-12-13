@@ -39,7 +39,7 @@ planet-agent = "planet_agent.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-planet_agent = ["webui.html"]
+planet_agent = ["webui.html", "spoc_sectors.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

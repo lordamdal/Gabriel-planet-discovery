@@ -131,3 +131,17 @@ def test_decimated_periodogram_keeps_peak():
     d = decimate_spectrum({"period": p, "power": pw, "power_detrended": pw})
     assert len(d["period"]) == 20000 and int(d["n_original"]) == len(p)
     assert d["power"].max() == 50.0 and d["period"][d["power"].argmax()] == p[123457]
+
+
+def test_retry_then_give_up():
+    import pytest
+    from planet_agent.data import DataUnavailable, _retry
+    calls = []
+    def flaky():
+        calls.append(1)
+        if len(calls) < 3:
+            raise ConnectionError("Request failed")
+        return "ok"
+    assert _retry(flaky, "x", base_delay=0.0) == "ok" and len(calls) == 3
+    with pytest.raises(DataUnavailable):
+        _retry(lambda: 1 / 0, "y", attempts=2, base_delay=0.0)

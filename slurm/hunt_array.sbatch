@@ -24,8 +24,10 @@ if [ -n "${PLANET_AGENT_LOCAL_CACHE:-}" ]; then
   export PLANET_AGENT_CACHE="${TMPDIR:-/tmp}/planet-agent-${SLURM_JOB_ID:-$$}-${SLURM_ARRAY_TASK_ID:-0}"
   mkdir -p "$PLANET_AGENT_CACHE"
   trap 'rm -rf "$PLANET_AGENT_CACHE"' EXIT
-  # reuse the small shared catalogue cache (TOI/CTOI/EB tables)
-  [ -d "$PLANET_AGENT_HOME/cache/catalogs" ] && cp -r "$PLANET_AGENT_HOME/cache/catalogs" "$PLANET_AGENT_CACHE/" || true
+  # reuse the small shared caches: catalogue tables and stellar parameters (prefetch --stars-only)
+  for d in catalogs stars; do
+    [ -d "$PLANET_AGENT_HOME/cache/$d" ] && cp -r "$PLANET_AGENT_HOME/cache/$d" "$PLANET_AGENT_CACHE/" || true
+  done
   export PLANET_AGENT_ONLINE=1
 fi
 # Offline by default (uses the prefetched cache). Set PLANET_AGENT_ONLINE=1 if nodes have internet.

@@ -94,6 +94,120 @@ def _cache_key(target: str, mission: str, author: str, exptime, sectors) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", f"{target}_{mission}_{author}_{exptime}_{s}")
 
 
+TESS_SPOC_URL = ("https://archive.stsci.edu/hlsps/tess-spoc/s{s:04d}/target/{a}/{b}/{c}/{d}/"
+                 "hlsp_tess-spoc_tess_phot_{tic:016d}-s{s:04d}_tess_v1_lc.fits")
+
+
+class _LocalRow:
+    """Quacks like a lightkurve search row: .download() reads an already-downloaded file."""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def download(self, download_dir=None, flux_column="pdcsap_flux", quality_bitmask="default"):
+        import lightkurve as lk
+        return lk.read(str(self.path), flux_column=flux_column, quality_bitmask=quality_bitmask)
+
+
+def _tess_spoc_direct(target: str, dest: Path, sectors=None, progress=None, max_sector: int = 110):
+    """Download every TESS-SPOC FFI light curve of a star straight from the HLSP file tree."""
+    tic = int(str(target).replace("TIC", "").strip())
+    z = f"{tic:016d}"
+    secs = list(sectors) if sectors else list(range(1, max_sector + 1))
+    items = [(s, TESS_SPOC_URL.format(s=s, a=z[0:4], b=z[4:8], c=z[8:12], d=z[12:16], tic=tic)) for s in secs]
+    found = _download_many(items, dest)
+    if progress:
+        progress(f"TESS-SPOC direct: {len(found)} sectors ({', '.join(str(s) for s, _ in sorted(found))})")
+    return [_LocalRow(p) for _, p in sorted(found)]
+
+
+SPOC_URL = ("https://archive.stsci.edu/missions/tess/tid/s{s:04d}/{a}/{b}/{c}/{d}/"
+            "tess{ts}-s{s:04d}-{tic:016d}-{scid}-s_lc.fits")
+_SPOC_SECTORS_FILE = Path(__file__).with_name("spoc_sectors.json")
+
+
+def spoc_sector_table(extra_dirs=()) -> dict[int, dict]:
+    """Per-sector filename parts of SPOC 2-min light curves: shipped table plus any learned
+    from files already downloaded through MAST (lightkurve keeps the original names)."""
+    table = {int(k): v for k, v in json.loads(_SPOC_SECTORS_FILE.read_text())["sectors"].items()}
+    pat = re.compile(r"tess(\d+)-s(\d{4})-\d{16}-(\d{4})-s_lc\.fits$")
+    for d in extra_dirs:
+        if not Path(d).exists():
+            continue
+        for f in Path(d).rglob("*-s_lc.fits"):
+            m = pat.search(f.name)
+            if m:
+                table.setdefault(int(m.group(2)), {"timestamp": m.group(1), "scid": m.group(3)})
+    return table
+
+
+def _spoc_direct(target: str, dest: Path, sectors=None, progress=None):
+    """Download a star's SPOC 2-min light curves straight from the MAST file tree.
+
+    Only sectors in the filename table can be tried; progress says how many, so a reader
+    knows data may be missing for sectors whose file naming is not yet known."""
+    tic = int(str(target).replace("TIC", "").strip())
+    z = f"{tic:016d}"
+    table = spoc_sector_table([dest.parent])
+    want = [s for s in (sectors or sorted(table)) if s in table]
+    items = [(s, SPOC_URL.format(s=s, a=z[0:4], b=z[4:8], c=z[8:12], d=z[12:16], tic=tic,
+                                 ts=table[s]["timestamp"], scid=table[s]["scid"])) for s in want]
+    found = _download_many(items, dest)
+    if progress:
+        progress(f"SPOC direct: {len(found)} sectors with data out of {len(want)} with known file names")
+    return [_LocalRow(p) for _, p in sorted(found)]
+
+
+def _download_many(items, dest: Path, threads: int = 8):
+    """GET each (sector, url) into dest; 404 means no data for that sector."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    import requests
+    dest.mkdir(parents=True, exist_ok=True)
+
+    def one(item):
+        sec, u = item
+        out = dest / u.rsplit("/", 1)[1]
+        if out.exists() and out.stat().st_size > 0:
+            return sec, out
+        for k in range(4):
+            try:
+                r = requests.get(u, timeout=120)
+                if r.status_code == 404:
+                    return sec, None
+                r.raise_for_status()
+                tmp = out.with_suffix(".part")
+                tmp.write_bytes(r.content)
+                tmp.replace(out)
+                return sec, out
+            except requests.RequestException:
+                time.sleep(5 * 2 ** k)
+        raise RuntimeError(f"could not download {u}")
+    with ThreadPoolExecutor(threads) as ex:
+        return [(s, p) for s, p in ex.map(one, items) if p is not None]
+
+
+def _retry(fn, what: str, progress=None, attempts: int = 5, base_delay: float = 20.0):
+    """Call fn, retrying with exponential backoff and jitter (MAST rejects bursts of requests
+    from many parallel Slurm tasks with 'Request failed' or timeouts)."""
+    import random
+    import time
+    last = None
+    for k in range(attempts):
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001 - network errors come in many types
+            last = e
+            if k == attempts - 1:
+                break
+            wait = base_delay * 2 ** k * (0.5 + random.random())
+            if progress:
+                progress(f"{what} failed ({type(e).__name__}); retry {k + 1}/{attempts - 1} in {wait:.0f} s")
+            time.sleep(wait)
+    raise DataUnavailable(f"{what} failed after {attempts} attempts: {last}") from last
+
+
 def fetch_lightcurve(target: str | int, cache_dir: Path, mission: str = "TESS",
                      author: str = "SPOC", exptime: int | None = 120,
                      sectors: list[int] | None = None, flux_column: str = "pdcsap_flux",
@@ -118,15 +232,30 @@ def fetch_lightcurve(target: str | int, cache_dir: Path, mission: str = "TESS",
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        try:
-            kw = dict(mission=mission, author=author)
-            if exptime:
-                kw["exptime"] = exptime
-            if sectors:
-                kw["sector" if mission.upper() == "TESS" else "quarter"] = sectors
-            sr = lk.search_lightcurve(target, **kw)
-        except Exception as e:
-            raise DataUnavailable(f"MAST search failed for {target}: {e}") from e
+        kw = dict(mission=mission, author=author)
+        if exptime:
+            kw["exptime"] = exptime
+        if sectors:
+            kw["sector" if mission.upper() == "TESS" else "quarter"] = sectors
+        sr = None
+        if mission.upper() == "TESS" and author.upper() == "SPOC" and exptime == 120:
+            try:
+                sr = _spoc_direct(target, Path(cache_dir) / "mast" / "spoc", sectors, progress)
+            except Exception as e:  # noqa: BLE001 - fall back to the normal search
+                if progress:
+                    progress(f"direct SPOC download failed ({e}); using MAST search")
+                sr = None
+        if not sr and mission.upper() == "TESS" and author.upper() == "TESS-SPOC":
+            # Direct download from the static HLSP file tree: no MAST search API needed
+            # (that API is the bottleneck for big batches and is sometimes down).
+            try:
+                sr = _tess_spoc_direct(target, Path(cache_dir) / "mast" / "tess-spoc", sectors, progress)
+            except Exception as e:  # noqa: BLE001 - fall back to the normal search
+                if progress:
+                    progress(f"direct TESS-SPOC download failed ({e}); using MAST search")
+                sr = None
+        if not sr:
+            sr = _retry(lambda: lk.search_lightcurve(target, **kw), f"MAST search for {target}", progress)
         if len(sr) == 0:
             raise DataUnavailable(
                 f"No {mission} {author} light curves (exptime={exptime}) found for {target}.")
@@ -137,9 +266,10 @@ def fetch_lightcurve(target: str | int, cache_dir: Path, mission: str = "TESS",
             if progress:
                 progress(f"downloading {i + 1}/{len(sr)}")
             try:
-                lc = row.download(download_dir=str(download_dir), flux_column=flux_column,
-                                  quality_bitmask="default")
-            except Exception as e:  # one bad file should not kill the target
+                lc = _retry(lambda: row.download(download_dir=str(download_dir), flux_column=flux_column,
+                                                 quality_bitmask="default"),
+                            f"download {i + 1} for {target}", progress, attempts=3)
+            except DataUnavailable as e:  # one bad file should not kill the target
                 prov.append({"error": str(e), "row": i})
                 continue
             if lc is None:
@@ -214,7 +344,8 @@ def fetch_star(target: str | int, cache_dir: Path, offline: bool = False) -> dic
         return _finish_star(star)
     try:
         from astroquery.mast import Catalogs
-        r = Catalogs.query_criteria(catalog="Tic", ID=tic)
+        r = _retry(lambda: Catalogs.query_criteria(catalog="Tic", ID=tic), f"TIC lookup for {tic}",
+                   attempts=3, base_delay=10.0)
         if len(r):
             row = r[0]
 
@@ -241,6 +372,45 @@ def fetch_star(target: str | int, cache_dir: Path, offline: bool = False) -> dic
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text(json.dumps(to_jsonable(star), indent=2))
     return star
+
+
+def prefetch_stars(tics: list[int], cache_dir: Path, chunk: int = 200, progress=None) -> dict:
+    """Bulk TIC look-up into the star cache, so batch jobs need no per-star MAST query."""
+    from astroquery.mast import Catalogs
+    todo = [t for t in tics if not (Path(cache_dir) / "stars" / f"{t}.json").exists()]
+    done = 0
+    for i in range(0, len(todo), chunk):
+        part = todo[i:i + chunk]
+        rows = _retry(lambda: Catalogs.query_criteria(catalog="Tic", ID=part), "bulk TIC lookup",
+                      progress, attempts=4)
+        by_id = {int(r["ID"]): r for r in rows}
+        for t in part:
+            if t not in by_id:
+                continue
+            row = by_id[t]
+
+            def g(k, row=row):
+                try:
+                    v = float(row[k])
+                    return v if np.isfinite(v) else None
+                except (KeyError, TypeError, ValueError):
+                    return None
+            star = {"tic": t, "source": "TIC v8.2 via MAST", "assumed": False,
+                    "Teff": g("Teff") or SUN["Teff"], "e_Teff": g("e_Teff"),
+                    "rad": g("rad") or SUN["rad"], "e_rad": g("e_rad"),
+                    "mass": g("mass") or SUN["mass"], "e_mass": g("e_mass"),
+                    "logg": g("logg") or SUN["logg"], "rho": g("rho"),
+                    "Tmag": g("Tmag"), "ra": g("ra"), "dec": g("dec"),
+                    "gaia_id": str(row["GAIA"]) if "GAIA" in row.colnames else None,
+                    "missing_from_tic": [k for k in ("Teff", "rad", "mass") if g(k) is None]}
+            star = _finish_star(star)
+            f = Path(cache_dir) / "stars" / f"{t}.json"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(json.dumps(to_jsonable(star), indent=2))
+            done += 1
+        if progress:
+            progress(f"stars: {min(i + chunk, len(todo))}/{len(todo)} looked up")
+    return {"requested": len(tics), "already_cached": len(tics) - len(todo), "written": done}
 
 
 def _finish_star(star: dict) -> dict:
