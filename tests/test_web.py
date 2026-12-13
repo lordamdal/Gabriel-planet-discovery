@@ -1,5 +1,6 @@
 """The results browser reads run directories and exports one HTML file (no network)."""
 
+import gzip
 import json
 import threading
 import urllib.request
@@ -53,7 +54,25 @@ def test_server_only_serves_inside_runs(tmp_path):
     try:
         assert b"Transit" in urllib.request.urlopen(base + "/").read()
         d = json.loads(urllib.request.urlopen(base + "/api/data").read())
-        assert d["runs"][0]["signals"][0]["period"] == 6.27
+        sig = d["runs"][0]["signals"][0]
+        assert sig["period"] == 6.27
+        assert "record" not in sig and sig["has_record"] is True     # detail is fetched on demand
+        rec = json.loads(urllib.request.urlopen(
+            base + "/api/record?run=20261213T000000Z-test&target=TIC%201&signal=s1").read())
+        assert rec["vetting"]["checks"][0]["passed"] is True
+        for bad in ("/api/record?run=..&target=TIC%201&signal=s1",
+                    "/api/record?run=20261213T000000Z-test&target=TIC%201&signal=nope"):
+            try:
+                urllib.request.urlopen(base + bad)
+                raise AssertionError("served a record that should not exist")
+            except urllib.error.HTTPError as e:
+                assert e.code == 404
+        req = urllib.request.Request(base + "/api/data", headers={"Accept-Encoding": "gzip"})
+        with urllib.request.urlopen(req) as r:
+            body = r.read()
+            if r.headers.get("Content-Encoding") == "gzip":
+                body = gzip.decompress(body)
+        assert json.loads(body)["runs"][0]["id"] == "20261213T000000Z-test"
         png = urllib.request.urlopen(base + "/file/20261213T000000Z-test/artifacts/TIC1_s1.png").read()
         assert png.startswith(b"\x89PNG")
         for bad in ("/file/../secret.txt", "/file/%2e%2e/secret.txt"):
@@ -64,3 +83,18 @@ def test_server_only_serves_inside_runs(tmp_path):
                 assert e.code == 404
     finally:
         srv.shutdown()
+
+
+def test_cache_rereads_changed_runs(tmp_path):
+    run = _fake_run(tmp_path / "runs")
+    cache = web.RunCache(tmp_path / "runs")
+    first = cache.data()["runs"][0]
+    assert first["signals"][0]["has_record"] is True and "record" not in first["signals"][0]
+    assert cache.data()["runs"][0] is first                       # unchanged: served from memory
+    summ = json.loads((run / "summary.json").read_text())
+    summ["title"] = "changed"
+    (run / "summary.json").write_text(json.dumps(summ) + " ")      # size changes too
+    assert cache.data()["runs"][0]["title"] == "changed"
+    import shutil
+    shutil.rmtree(run)
+    assert cache.data()["runs"] == []

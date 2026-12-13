@@ -6,6 +6,10 @@
 On a cluster, run it on the login node and tunnel from your laptop:
     ssh -L 8765:localhost:8765 you@login-node
 
+The live server sends a light list first (no per-signal vetting detail) and the page
+fetches one signal's detail from /api/record when it is opened. Parsed runs are kept
+in memory and re-read only when their files change, so reloading is quick.
+
 Only the standard library is used. The server is read-only and only serves files
 from inside the runs directory.
 """
@@ -13,11 +17,13 @@ from inside the runs directory.
 from __future__ import annotations
 
 import base64
+import gzip
 import json
+import threading
 import mimetypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 PAGE = Path(__file__).with_name("webui.html")
 
@@ -84,7 +90,9 @@ def _slim_candidate(c: dict | None) -> dict | None:
     }
 
 
-def load_run(run_dir: Path) -> dict | None:
+def load_run(run_dir: Path, with_records: bool = True) -> dict | None:
+    """One run directory as the page needs it. Without records, each signal carries
+    has_record instead of the (bulky) vetting detail; fetch it with load_record()."""
     summary = _read_json(run_dir / "summary.json")
     if not isinstance(summary, dict):
         return None
@@ -104,7 +112,8 @@ def load_run(run_dir: Path) -> dict | None:
                                          "crossmatch_summary", "radius_earth", "star_assumed",
                                          "duration_hours", "t0", "n_transits")},
                 "plot": _rel_plot(run_dir, s.get("plot")),
-                "record": _slim_candidate(cands.get(key)),
+                **({"record": _slim_candidate(cands.get(key))} if with_records
+                   else {"has_record": key in cands}),
             })
     m = {k: manifest.get(k) for k in MANIFEST_KEYS if k in manifest}
     if isinstance(m.get("slurm"), dict):   # the manifest stores the whole SLURM_* environment
@@ -121,37 +130,102 @@ def load_run(run_dir: Path) -> dict | None:
             "targets": targets, "signals": signals}
 
 
-def load_all(runs_dir: Path) -> dict:
+def load_all(runs_dir: Path, with_records: bool = True) -> dict:
     runs = []
     if runs_dir.exists():
         for d in sorted((p for p in runs_dir.iterdir() if p.is_dir()), reverse=True):
-            r = load_run(d)
+            r = load_run(d, with_records)
             if r:
                 runs.append(r)
     return {"runs_dir": str(runs_dir), "runs": runs}
 
 
+def load_record(runs_dir: Path, run: str, target: str, signal_id: str) -> dict | None:
+    """The vetting detail of one signal, or None. run must name a directory inside runs_dir."""
+    root = Path(runs_dir).resolve()
+    run_dir = (root / run).resolve()
+    if run_dir.parent != root or not run_dir.is_dir():
+        return None
+    return _slim_candidate(_candidate_records(run_dir).get(f"{target}|{signal_id}"))
+
+
+def _stamp(run_dir: Path) -> tuple:
+    """Changes whenever the files load_run reads change."""
+    out = []
+    for p in (run_dir / "summary.json", run_dir / "manifest.json", run_dir / "candidates"):
+        try:
+            st = p.stat()
+            out.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            out.append(None)
+    return tuple(out)
+
+
+class RunCache:
+    """Light (record-free) runs, parsed once and re-read only when their files change."""
+
+    def __init__(self, runs_dir: Path):
+        self.runs_dir = Path(runs_dir)
+        self._runs: dict[str, tuple[tuple, dict | None]] = {}
+        self._lock = threading.Lock()
+
+    def data(self) -> dict:
+        with self._lock:
+            runs, seen = [], set()
+            dirs = sorted((p for p in self.runs_dir.iterdir() if p.is_dir()), reverse=True) \
+                if self.runs_dir.exists() else []
+            for d in dirs:
+                seen.add(d.name)
+                st = _stamp(d)
+                hit = self._runs.get(d.name)
+                if hit is None or hit[0] != st:
+                    hit = (st, load_run(d, with_records=False))
+                    self._runs[d.name] = hit
+                if hit[1]:
+                    runs.append(hit[1])
+            for gone in set(self._runs) - seen:
+                del self._runs[gone]
+            return {"runs_dir": str(self.runs_dir), "runs": runs}
+
+
 class _Handler(BaseHTTPRequestHandler):
     runs_dir: Path = Path(".")
+    cache: RunCache | None = None
 
     def log_message(self, fmt, *args):  # quiet
         pass
 
     def _send(self, code: int, body: bytes, ctype: str):
+        gz = (len(body) > 1024 and ("json" in ctype or "html" in ctype)
+              and "gzip" in self.headers.get("Accept-Encoding", ""))
+        if gz:
+            body = gzip.compress(body, compresslevel=5)
         self.send_response(code)
         self.send_header("Content-Type", ctype)
+        if gz:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
     def do_GET(self):
-        path = unquote(urlparse(self.path).path)
+        url = urlparse(self.path)
+        path = unquote(url.path)
         if path in ("/", "/index.html"):
             return self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
         if path == "/api/data":
-            body = json.dumps(load_all(self.runs_dir), default=str).encode()
+            if self.cache is None:
+                type(self).cache = RunCache(self.runs_dir)
+            body = json.dumps(self.cache.data(), default=str).encode()
             return self._send(200, body, "application/json")
+        if path == "/api/record":
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            rec = load_record(self.runs_dir, q.get("run", ""), q.get("target", ""), q.get("signal", ""))
+            if rec is None:
+                return self._send(404, b"null", "application/json")
+            return self._send(200, json.dumps(rec, default=str).encode(), "application/json")
         if path.startswith("/file/"):
             root = self.runs_dir.resolve()
             target = (root / path[len("/file/"):]).resolve()
@@ -163,7 +237,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def serve(runs_dir: Path, host: str = "127.0.0.1", port: int = 8765) -> None:
-    handler = type("Handler", (_Handler,), {"runs_dir": Path(runs_dir)})
+    handler = type("Handler", (_Handler,), {"runs_dir": Path(runs_dir), "cache": RunCache(Path(runs_dir))})
     httpd = ThreadingHTTPServer((host, port), handler)
     print(f"Serving results from {runs_dir} at http://{host}:{port}  (Ctrl-C to stop)")
     try:

@@ -422,8 +422,16 @@ function renderErrors(){
 }
 
 /* ---------- detail */
-function openDetail(s){
+async function openDetail(s){
   if (!s) return;
+  if (!EMBED && s.has_record && !s.record){
+    // Live server: vetting detail is fetched per signal, on first open.
+    try {
+      const q = new URLSearchParams({run:s.run, target:s.target, signal:s.signal_id});
+      const r = await fetch("/api/record?" + q, {cache:"no-store"});
+      s.record = r.ok ? await r.json() : null;
+    } catch (e) { s.record = null; }
+  }
   const rec = s.record || {}, v = rec.vetting || {}, x = rec.crossmatch || {}, star = rec.star || {};
   const src = s.plot_data || (s.plot ? `file/${encodeURIComponent(s.run)}/${s.plot.split("/").map(encodeURIComponent).join("/")}` : null);
   const checks = v.checks || [];
