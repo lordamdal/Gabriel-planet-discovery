@@ -22,5 +22,6 @@ export PLANET_AGENT_HOME=${PLANET_AGENT_HOME:-$PWD/planet-agent-data}
 OFFLINE_FLAG="--offline"
 [ -n "${PLANET_AGENT_ONLINE:-}" ] && OFFLINE_FLAG=""
 
-planet-agent batch --file "$LIST" --backend auto $OFFLINE_FLAG
+shift
+planet-agent batch --file "$LIST" --backend auto $OFFLINE_FLAG ${PLANET_AGENT_NAME:+--name "$PLANET_AGENT_NAME"} "$@"
 # afterwards:  planet-agent summarize $PLANET_AGENT_HOME/runs --out candidates.csv

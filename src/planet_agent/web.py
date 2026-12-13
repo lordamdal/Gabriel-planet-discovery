@@ -1,0 +1,192 @@
+"""Results browser: a small web interface over the run directories.
+
+    planet-agent web                      # serve http://127.0.0.1:8765 (live, re-reads runs)
+    planet-agent web --export site.html   # one self-contained file, plots embedded
+
+On a cluster, run it on the login node and tunnel from your laptop:
+    ssh -L 8765:localhost:8765 you@login-node
+
+Only the standard library is used. The server is read-only and only serves files
+from inside the runs directory.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import mimetypes
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+PAGE = Path(__file__).with_name("webui.html")
+
+MANIFEST_KEYS = ("run_id", "started_utc", "finished_utc", "host", "slurm", "gpu", "backend",
+                 "git_commit", "python", "seed")
+
+
+def _read_json(p: Path):
+    try:
+        return json.loads(p.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _rel_plot(run_dir: Path, plot: str | None) -> str | None:
+    """Plot paths are stored absolute; turn them into paths inside the run directory."""
+    if not plot:
+        return None
+    p = Path(plot)
+    if not p.is_absolute():
+        p = run_dir / p
+    try:
+        return str(p.resolve().relative_to(run_dir.resolve()))
+    except ValueError:
+        # Run directory was moved: fall back to looking for the file name under artifacts/.
+        cand = run_dir / "artifacts" / p.name
+        return f"artifacts/{p.name}" if cand.exists() else None
+
+
+def _candidate_records(run_dir: Path) -> dict[str, dict]:
+    out = {}
+    for p in sorted((run_dir / "candidates").glob("*.json")):
+        d = _read_json(p)
+        if isinstance(d, dict) and d.get("target") and d.get("signal_id"):
+            out[f"{d['target']}|{d['signal_id']}"] = d
+    return out
+
+
+def _slim_candidate(c: dict | None) -> dict | None:
+    """Keep what the detail panel shows; drop bulky arrays."""
+    if not c:
+        return None
+    v = c.get("vetting") or {}
+    x = c.get("crossmatch") or {}
+    checks = [{k: ch.get(k) for k in ("test", "value", "threshold", "passed", "meaning", "kind")}
+              for ch in (v.get("checks") or []) if isinstance(ch, dict)]
+    leo = v.get("leo_vetter") or {}
+    star = c.get("star") or {}
+    return {
+        "summary": c.get("summary"),
+        "status_statement": c.get("status_statement"),
+        "star": {k: vv for k, vv in star.items() if isinstance(vv, (int, float, str, bool)) or vv is None},
+        "vetting": {"verdict": v.get("verdict"), "checks": checks, "cautions": v.get("cautions") or [],
+                    "notes": v.get("notes") or [],
+                    "leo_fails": leo.get("fails"), "leo_error": leo.get("error")},
+        "crossmatch": {"is_known": x.get("is_known"), "unavailable": x.get("unavailable"),
+                       "summary": x.get("summary"), "checked_utc": x.get("checked_utc"),
+                       "simulated": x.get("simulated", False)},
+        "centroid": c.get("centroid"),
+        "preregistration": bool(c.get("preregistration")),
+        "next_steps": c.get("next_steps") or [],
+        "data_provenance": c.get("data_provenance"),
+        "written_utc": c.get("written_utc"),
+    }
+
+
+def load_run(run_dir: Path) -> dict | None:
+    summary = _read_json(run_dir / "summary.json")
+    if not isinstance(summary, dict):
+        return None
+    manifest = _read_json(run_dir / "manifest.json") or {}
+    cands = _candidate_records(run_dir)
+    targets, signals = [], []
+    for r in summary.get("results", []):
+        sigs = r.get("signals_reported") or []
+        targets.append({"target": r.get("target"), "status": r.get("status"),
+                        "error": r.get("error"), "note": r.get("note"), "n_signals": len(sigs)})
+        for s in sigs:
+            key = f"{r.get('target')}|{s.get('signal_id')}"
+            signals.append({
+                "run": run_dir.name, "target": r.get("target"),
+                **{k: s.get(k) for k in ("signal_id", "period", "depth_ppm", "snr", "sde", "verdict",
+                                         "known", "classification", "failed_tests", "unavailable",
+                                         "crossmatch_summary", "radius_earth", "star_assumed",
+                                         "duration_hours", "t0", "n_transits")},
+                "plot": _rel_plot(run_dir, s.get("plot")),
+                "record": _slim_candidate(cands.get(key)),
+            })
+    m = {k: manifest.get(k) for k in MANIFEST_KEYS if k in manifest}
+    if isinstance(m.get("slurm"), dict):   # the manifest stores the whole SLURM_* environment
+        sl = m["slurm"]
+        job = sl.get("SLURM_ARRAY_JOB_ID") and f"{sl['SLURM_ARRAY_JOB_ID']}_{sl.get('SLURM_ARRAY_TASK_ID')}"
+        m["slurm"] = " · ".join(str(x) for x in (job or sl.get("SLURM_JOB_ID"), sl.get("SLURM_JOB_PARTITION"),
+                                                   sl.get("SLURM_JOB_NODELIST")) if x) or None
+    cfg = manifest.get("config") or {}
+    m["search"] = {k: cfg.get(k) for k in ("search_method", "backend", "author", "min_sde", "min_snr",
+                                           "detrend_window_days", "min_period_days", "max_period_days")
+                   if k in cfg}
+    return {"id": run_dir.name, "title": summary.get("title") or run_dir.name,
+            "counts": summary.get("counts") or {}, "manifest": m,
+            "targets": targets, "signals": signals}
+
+
+def load_all(runs_dir: Path) -> dict:
+    runs = []
+    if runs_dir.exists():
+        for d in sorted((p for p in runs_dir.iterdir() if p.is_dir()), reverse=True):
+            r = load_run(d)
+            if r:
+                runs.append(r)
+    return {"runs_dir": str(runs_dir), "runs": runs}
+
+
+class _Handler(BaseHTTPRequestHandler):
+    runs_dir: Path = Path(".")
+
+    def log_message(self, fmt, *args):  # quiet
+        pass
+
+    def _send(self, code: int, body: bytes, ctype: str):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = unquote(urlparse(self.path).path)
+        if path in ("/", "/index.html"):
+            return self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+        if path == "/api/data":
+            body = json.dumps(load_all(self.runs_dir), default=str).encode()
+            return self._send(200, body, "application/json")
+        if path.startswith("/file/"):
+            root = self.runs_dir.resolve()
+            target = (root / path[len("/file/"):]).resolve()
+            if root not in target.parents or not target.is_file():
+                return self._send(404, b"not found", "text/plain")
+            ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+            return self._send(200, target.read_bytes(), ctype)
+        return self._send(404, b"not found", "text/plain")
+
+
+def serve(runs_dir: Path, host: str = "127.0.0.1", port: int = 8765) -> None:
+    handler = type("Handler", (_Handler,), {"runs_dir": Path(runs_dir)})
+    httpd = ThreadingHTTPServer((host, port), handler)
+    print(f"Serving results from {runs_dir} at http://{host}:{port}  (Ctrl-C to stop)")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+
+
+def export(runs_dir: Path, out: Path) -> Path:
+    """Write one HTML file with the data and plots embedded (no server needed)."""
+    data = load_all(Path(runs_dir))
+    for run in data["runs"]:
+        for s in run["signals"]:
+            if s.get("plot"):
+                p = Path(runs_dir) / run["id"] / s["plot"]
+                if p.is_file():
+                    mime = mimetypes.guess_type(p.name)[0] or "image/png"
+                    s["plot_data"] = f"data:{mime};base64," + base64.b64encode(p.read_bytes()).decode()
+    blob = json.dumps(data, default=str).replace("</", "<\\/")
+    page = PAGE.read_text(encoding="utf-8").replace("/*__EMBEDDED_DATA__*/null", blob)
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(page, encoding="utf-8")
+    return out

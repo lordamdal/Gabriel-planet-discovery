@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>planet-agent · transit search results</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Space+Mono:wght@400;700&display=swap">
+<style>
+/* Risograph inks on newsprint. Each class of result gets one ink. */
+:root{
+  --paper:#F3ECDC; --card:#FBF6EA; --ink:#1D1B1A;
+  --pink:#FF48B0; --blue:#0078BF; --yellow:#FFE800; --teal:#00838A;
+  --orange:#FF6C2F; --red:#E8404A; --gray:#8C877D;
+  --b:3px solid var(--ink); --sh:6px 6px 0 var(--ink);
+  --display:"Archivo Black","Arial Black",Impact,sans-serif;
+  --mono:"Space Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html{background:var(--paper)}
+body{margin:0;color:var(--ink);font:14px/1.5 var(--mono);background:var(--paper);min-height:100vh}
+/* paper grain */
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:100;opacity:.22;mix-blend-mode:multiply;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .1 0 0 0 0 .1 0 0 0 0 .1 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+.wrap{max-width:1240px;margin:0 auto;padding:28px 22px 80px}
+a{color:inherit}
+button,select,input{font:inherit;color:inherit}
+
+/* ---------- halftone helpers */
+.ht{--c:var(--ink);--s:7px;background-image:radial-gradient(circle,var(--c) 0 36%,transparent 39%);background-size:var(--s) var(--s)}
+.c-pink{--c:var(--pink)} .c-blue{--c:var(--blue)} .c-yellow{--c:var(--yellow)} .c-teal{--c:var(--teal)}
+.c-orange{--c:var(--orange)} .c-red{--c:var(--red)} .c-gray{--c:var(--gray)}
+
+/* ---------- masthead */
+header.mast{position:relative;border:var(--b);box-shadow:var(--sh);background:var(--card);padding:26px 28px 22px;overflow:hidden;margin-bottom:28px}
+header.mast::before{content:"";position:absolute;right:-60px;top:-80px;width:420px;height:420px;border-radius:50%;
+  background-image:radial-gradient(circle,var(--yellow) 0 42%,transparent 45%);background-size:9px 9px;
+  -webkit-mask-image:radial-gradient(circle,#000 30%,transparent 70%);mask-image:radial-gradient(circle,#000 30%,transparent 70%)}
+header.mast::after{content:"";position:absolute;right:70px;top:30px;width:190px;height:190px;border-radius:50%;
+  background-image:radial-gradient(circle,var(--pink) 0 40%,transparent 43%);background-size:6px 6px;mix-blend-mode:multiply;
+  -webkit-mask-image:linear-gradient(200deg,#000 20%,transparent 85%);mask-image:linear-gradient(200deg,#000 20%,transparent 85%)}
+.kicker{display:inline-block;background:var(--ink);color:var(--paper);padding:2px 10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;font-size:12px;position:relative;z-index:1}
+h1{font:400 clamp(40px,7.4vw,96px)/.88 var(--display);margin:14px 0 10px;letter-spacing:-.02em;text-transform:uppercase;position:relative;z-index:1;
+  color:var(--blue);text-shadow:4px 3px 0 var(--pink)}
+h1 span{color:var(--ink);text-shadow:-3px 2px 0 var(--yellow)}
+.sub{max-width:720px;position:relative;z-index:1;margin:0}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:18px;position:relative;z-index:1}
+.btn{border:var(--b);background:var(--card);padding:6px 14px;font-weight:700;cursor:pointer;box-shadow:3px 3px 0 var(--ink);text-transform:uppercase;letter-spacing:.05em;font-size:12px;transition:transform .06s,box-shadow .06s}
+.btn:hover{background:var(--yellow)}
+.btn:active{transform:translate(3px,3px);box-shadow:0 0 0 var(--ink)}
+.meta{font-size:12px;opacity:.8}
+
+.stamp{border:3px dashed var(--ink);padding:10px 14px;margin:0 0 28px;background:var(--card);display:flex;gap:14px;align-items:flex-start}
+.stamp b{font-family:var(--display);font-weight:400;text-transform:uppercase;font-size:18px;color:var(--red);white-space:nowrap;transform:rotate(-4deg);display:inline-block;border:3px solid var(--red);padding:0 8px;margin-top:2px}
+
+/* ---------- tiles */
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:18px;margin-bottom:34px}
+.tile{position:relative;border:var(--b);box-shadow:var(--sh);background:var(--card);padding:14px 16px 12px;overflow:hidden;cursor:default}
+.tile[data-cls]{cursor:pointer}
+.tile[data-cls]:hover{transform:translate(-2px,-2px);box-shadow:8px 8px 0 var(--ink)}
+.tile::after{content:"";position:absolute;inset:0;background-image:radial-gradient(circle,var(--c,var(--gray)) 0 40%,transparent 43%);background-size:8px 8px;mix-blend-mode:multiply;
+  -webkit-mask-image:linear-gradient(140deg,transparent 35%,#000 100%);mask-image:linear-gradient(140deg,transparent 35%,#000 100%);pointer-events:none}
+.tile .n{font:400 54px/1 var(--display);position:relative;z-index:1}
+.tile .l{text-transform:uppercase;font-weight:700;font-size:12px;letter-spacing:.08em;position:relative;z-index:1}
+.tile.hot .n{color:var(--pink);text-shadow:3px 3px 0 var(--ink)}
+
+/* ---------- sections */
+section{margin-bottom:38px}
+h2{font:400 30px/1 var(--display);text-transform:uppercase;margin:0 0 14px;display:flex;align-items:center;gap:12px}
+h2::before{content:"";width:26px;height:26px;border:var(--b);background:var(--c,var(--pink));flex:none}
+.panel{border:var(--b);box-shadow:var(--sh);background:var(--card);padding:16px}
+.grid2{display:grid;grid-template-columns:2fr 1fr;gap:22px}
+@media (max-width:900px){.grid2{grid-template-columns:1fr}}
+
+/* chart */
+#scatter svg{width:100%;height:auto;display:block;overflow:visible}
+#scatter .axis text{font:11px var(--mono);fill:var(--ink)}
+#scatter .axis line,#scatter .axis path{stroke:var(--ink)}
+#scatter .gridl{stroke:var(--ink);stroke-opacity:.12;stroke-dasharray:2 4}
+#scatter .pt{cursor:pointer}
+#scatter .pt:hover .face{stroke-width:3}
+.legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:10px;font-size:12px}
+.legend i{display:inline-block;width:14px;height:14px;border:2px solid var(--ink);vertical-align:-2px;margin-right:6px;background:var(--c)}
+.empty{padding:40px 10px;text-align:center;font-weight:700;text-transform:uppercase;opacity:.65}
+
+/* bars */
+.bar{display:grid;grid-template-columns:150px 1fr 44px;gap:10px;align-items:center;margin:9px 0;cursor:pointer;font-size:12px}
+.bar .track{height:24px;border:var(--b);background:var(--paper);position:relative}
+.bar .fill{height:100%;border-right:3px solid var(--ink);background-color:color-mix(in srgb,var(--c) 30%,transparent)}
+.bar .lab{font-weight:700;text-transform:uppercase;letter-spacing:.03em;line-height:1.15}
+.bar .cnt{font:400 18px var(--display);text-align:right}
+.bar.off{opacity:.35}
+
+/* chips + filters */
+.filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}
+.chip{border:var(--b);padding:3px 10px;background:var(--card);cursor:pointer;font-weight:700;font-size:12px;text-transform:uppercase;box-shadow:2px 2px 0 var(--ink)}
+.chip.on{background:var(--c);color:var(--ink)}
+.chip.on.dk{color:#fff}
+input[type=search],select{border:var(--b);background:var(--card);padding:5px 10px;box-shadow:2px 2px 0 var(--ink);min-width:200px}
+input[type=search]:focus,select:focus{outline:none;background:#fff}
+
+/* table */
+.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl th{font-family:var(--display);font-weight:400;text-transform:uppercase;text-align:left;border-bottom:var(--b);padding:8px 8px;cursor:pointer;white-space:nowrap;user-select:none}
+.tbl th.sorted::after{content:" ▼"} .tbl th.sorted.asc::after{content:" ▲"}
+.tbl td{padding:7px 8px;border-bottom:1.5px dashed rgba(29,27,26,.35);vertical-align:top}
+.tbl tr.r{cursor:pointer}
+.tbl tr.r:hover td{background:color-mix(in srgb,var(--yellow) 45%,transparent)}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;border:2px solid var(--ink);padding:0 7px;font-weight:700;font-size:11px;text-transform:uppercase;white-space:nowrap;background:var(--c)}
+.tag.dk{color:#fff}
+.scroll{overflow-x:auto}
+
+/* runs */
+.runs{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:18px}
+.run{border:var(--b);box-shadow:var(--sh);background:var(--card);padding:14px;cursor:pointer;position:relative}
+.run:hover{transform:translate(-2px,-2px);box-shadow:8px 8px 0 var(--ink)}
+.run.sel{background:color-mix(in srgb,var(--yellow) 55%,var(--card))}
+.run h3{font:400 18px/1.1 var(--display);margin:0 0 6px;text-transform:uppercase;word-break:break-word}
+.run .stack{display:flex;height:16px;border:var(--b);margin:10px 0 6px;background:var(--paper)}
+.run .stack span{background:var(--c);border-right:2px solid var(--ink)}
+.run .stack span:last-child{border-right:0}
+.run dl{display:grid;grid-template-columns:auto 1fr;gap:1px 10px;margin:0;font-size:12px}
+.run dt{font-weight:700;text-transform:uppercase}
+.run dd{margin:0;word-break:break-all}
+
+/* detail dialog */
+dialog{border:var(--b);box-shadow:12px 12px 0 var(--ink);background:var(--card);padding:0;max-width:min(1040px,94vw);width:100%;max-height:92vh;color:var(--ink)}
+dialog::backdrop{background:rgba(29,27,26,.45);backdrop-filter:grayscale(1)}
+.dhead{position:sticky;top:0;z-index:2;background:var(--c);border-bottom:var(--b);padding:14px 18px;display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.dhead h3{font:400 clamp(22px,3.4vw,36px)/1 var(--display);margin:0;text-transform:uppercase}
+.dhead .x{border:var(--b);background:var(--card);font:400 20px/1 var(--display);width:40px;height:40px;cursor:pointer;flex:none;box-shadow:3px 3px 0 var(--ink)}
+.dbody{padding:18px;display:grid;gap:18px}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px}
+.kv>div{border:var(--b);padding:8px 10px;background:var(--paper)}
+.kv b{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+.kv span{font:400 22px/1.1 var(--display)}
+.plot{border:var(--b);background:#fff;padding:6px;box-shadow:var(--sh)}
+.plot img{display:block;width:100%;height:auto;mix-blend-mode:multiply}
+.box{border:var(--b);padding:12px 14px;background:var(--paper)}
+.box h4{font:400 16px var(--display);text-transform:uppercase;margin:0 0 8px}
+.box ul{margin:0;padding-left:18px}
+.pass{font-weight:700;color:var(--teal)} .fail{font-weight:700;color:var(--red)} .na{opacity:.6}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+@media (max-width:760px){.two{grid-template-columns:1fr}}
+#tip{position:fixed;pointer-events:none;z-index:200;border:var(--b);background:var(--card);padding:6px 10px;font-size:12px;box-shadow:4px 4px 0 var(--ink);display:none;max-width:280px}
+footer{font-size:12px;opacity:.75;margin-top:40px;border-top:var(--b);padding-top:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="mast">
+    <span class="kicker">planet-agent · transit search</span>
+    <h1>Transit <span>signals</span></h1>
+    <p class="sub">Every signal the search reported, across all runs: where it falls in period and depth, how it was vetted, and what the catalogues said.</p>
+    <div class="toolbar">
+      <button class="btn" id="reload" hidden>Reload runs</button>
+      <span class="meta" id="src"></span>
+    </div>
+  </header>
+
+  <div class="stamp"><b>Not a discovery</b><span>A <em>new candidate</em> is a transit-like signal that passed automated tests and matched no catalogue entry that could be checked. It is not a confirmed or statistically validated planet; that needs follow-up (for example TRICERATOPS, high-resolution imaging, radial velocities).</span></div>
+
+  <div class="tiles" id="tiles"></div>
+
+  <section>
+    <h2 style="--c:var(--blue)">Period × depth</h2>
+    <div class="grid2">
+      <div class="panel" id="scatter"></div>
+      <div class="panel" id="bars"></div>
+    </div>
+  </section>
+
+  <section>
+    <h2 style="--c:var(--pink)">Signals</h2>
+    <div class="panel">
+      <div class="filters">
+        <input type="search" id="q" placeholder="Search target, TIC, signal…">
+        <select id="runsel"></select>
+        <span id="chips" style="display:contents"></span>
+        <button class="chip" id="clear">Clear</button>
+      </div>
+      <div class="scroll"><table class="tbl" id="tbl"></table></div>
+    </div>
+  </section>
+
+  <section>
+    <h2 style="--c:var(--yellow)">Runs</h2>
+    <div class="runs" id="runs"></div>
+  </section>
+
+  <section id="errsec" hidden>
+    <h2 style="--c:var(--red)">Targets with errors</h2>
+    <div class="panel scroll"><table class="tbl" id="errs"></table></div>
+  </section>
+
+  <footer>Built from <code>summary.json</code>, <code>manifest.json</code> and <code>candidates/*.json</code> in each run directory. Every number here comes from those files.</footer>
+</div>
+
+<dialog id="dlg"></dialog>
+<div id="tip"></div>
+
+<script>
+const EMBED = /*__EMBEDDED_DATA__*/null;
+
+const CLS = {
+  new_candidate:               {l:"New candidate",    c:"pink"},
+  known_planet_recovered:      {l:"Known planet",     c:"blue",  dk:1},
+  known_toi_or_ctoi_recovered: {l:"Known TOI / CTOI", c:"teal",  dk:1},
+  astrophysical_false_positive:{l:"Astrophys. FP",    c:"orange"},
+  inconclusive:                {l:"Inconclusive",     c:"yellow"},
+  false_alarm:                 {l:"False alarm",      c:"gray"},
+  error:                       {l:"Error",            c:"red"},
+};
+const ORDER = Object.keys(CLS);
+const cinfo = k => CLS[k] || {l:(k||"?").replace(/_/g," "), c:"gray"};
+const cvar = k => `var(--${cinfo(k).c})`;
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));
+function fmt(x, nd=4){
+  if (x === null || x === undefined || x === "" || (typeof x === "number" && !isFinite(x))) return "–";
+  if (typeof x !== "number") return esc(x);
+  const a = Math.abs(x);
+  if (a !== 0 && (a >= 1e5 || a < 1e-3)) return x.toExponential(2);
+  return Number(x.toPrecision(nd)).toString();
+}
+const tag = k => `<span class="tag ${cinfo(k).dk?"dk":""}" style="--c:${cvar(k)}">${esc(cinfo(k).l)}</span>`;
+
+let DATA = {runs:[]}, SIGS = [];
+const state = {cls:new Set(), q:"", run:"all", sort:"default", asc:false};
+
+async function load(){
+  if (EMBED){ DATA = EMBED; $("#src").textContent = "Static snapshot · " + (DATA.runs_dir||""); }
+  else {
+    $("#reload").hidden = false;
+    const r = await fetch("/api/data", {cache:"no-store"});
+    DATA = await r.json();
+    $("#src").textContent = "Live from " + DATA.runs_dir + " · loaded " + new Date().toLocaleTimeString();
+  }
+  SIGS = DATA.runs.flatMap(r => r.signals.map((s,i) => ({...s, _k:`${r.id}::${i}`})));
+  buildRunSel(); render();
+}
+$("#reload").onclick = load;
+
+function filtered(ignoreCls=false){
+  const q = state.q.trim().toLowerCase();
+  return SIGS.filter(s =>
+    (state.run === "all" || s.run === state.run) &&
+    (ignoreCls || !state.cls.size || state.cls.has(s.classification)) &&
+    (!q || [s.target, s.signal_id, s.run, cinfo(s.classification).l].join(" ").toLowerCase().includes(q)));
+}
+
+function render(){ renderTiles(); renderScatter(); renderBars(); renderChips(); renderTable(); renderRuns(); renderErrors(); }
+
+/* ---------- tiles */
+function renderTiles(){
+  const runs = state.run === "all" ? DATA.runs : DATA.runs.filter(r => r.id === state.run);
+  const sigs = filtered(true);
+  const targets = new Set(runs.flatMap(r => r.targets.map(t => t.target)));
+  const errs = runs.flatMap(r => r.targets.filter(t => t.status === "error")).length;
+  const n = k => sigs.filter(s => s.classification === k).length;
+  const T = [
+    {n:runs.length, l:"Runs", c:"gray"},
+    {n:targets.size, l:"Targets searched", c:"yellow"},
+    {n:sigs.length, l:"Signals reported", c:"blue"},
+    {n:n("new_candidate"), l:"New candidates", c:"pink", k:"new_candidate", hot:1},
+    {n:n("known_planet_recovered")+n("known_toi_or_ctoi_recovered"), l:"Known recovered", c:"teal", k:"known_planet_recovered"},
+    {n:n("astrophysical_false_positive")+n("false_alarm"), l:"Rejected", c:"orange", k:"astrophysical_false_positive"},
+  ];
+  if (errs) T.push({n:errs, l:"Target errors", c:"red"});
+  $("#tiles").innerHTML = T.map(t => `<div class="tile ${t.hot&&t.n?"hot":""}" style="--c:var(--${t.c})" ${t.k?`data-cls="${t.k}"`:""}>
+    <div class="n">${t.n}</div><div class="l">${t.l}</div></div>`).join("");
+  document.querySelectorAll(".tile[data-cls]").forEach(el => el.onclick = () => {
+    const k = el.dataset.cls, group = k === "known_planet_recovered" ? [k,"known_toi_or_ctoi_recovered"]
+      : k === "astrophysical_false_positive" ? [k,"false_alarm"] : [k];
+    state.cls = new Set(group); render();
+    document.querySelector("#tbl").scrollIntoView({behavior:"smooth", block:"center"});
+  });
+}
+
+/* ---------- scatter: log period vs log depth, size ~ SNR, halftone fill + misregistered solid layer */
+function renderScatter(){
+  const pts = filtered().filter(s => s.period > 0 && s.depth_ppm > 0);
+  const el = $("#scatter");
+  if (!pts.length){ el.innerHTML = `<div class="empty">No signals to plot yet.<br>Run <code>planet-agent hunt</code> and reload.</div>`; return; }
+  const W=760, H=430, m={l:62, r:18, t:14, b:46};
+  const lx = pts.map(p => Math.log10(p.period)), ly = pts.map(p => Math.log10(p.depth_ppm));
+  let x0=Math.floor(Math.min(...lx)*2)/2-.25, x1=Math.ceil(Math.max(...lx)*2)/2+.25;
+  let y0=Math.floor(Math.min(...ly)*2)/2-.25, y1=Math.ceil(Math.max(...ly)*2)/2+.25;
+  if (x1-x0 < 1){ x0-=.5; x1+=.5 } if (y1-y0 < 1){ y0-=.5; y1+=.5 }
+  const X = v => m.l + (Math.log10(v)-x0)/(x1-x0)*(W-m.l-m.r);
+  const Y = v => H-m.b - (Math.log10(v)-y0)/(y1-y0)*(H-m.t-m.b);
+  const ticks = (a,b) => { const t=[]; for(let e=Math.floor(a); e<=Math.ceil(b); e++) for (const k of [1,2,5]){ const v=k*10**e; if (Math.log10(v)>=a && Math.log10(v)<=b) t.push(v);} return t; };
+  const tl = v => v >= 1000 ? (v/1000)+"k" : String(+v.toPrecision(3));
+  const xt = ticks(x0,x1), yt = ticks(y0,y1);
+  const snrs = pts.map(p => p.snr || 7), smax = Math.max(...snrs, 10);
+  const R = p => 5 + 11*Math.sqrt(Math.min(p.snr||7, smax)/smax);
+  const inks = [...new Set(ORDER.map(k => cinfo(k).c)), "gray"];
+  const defs = inks.map(c => `<pattern id="ht-${c}" width="4.2" height="4.2" patternUnits="userSpaceOnUse" patternTransform="rotate(30)"><rect width="4.2" height="4.2" fill="var(--card)"/><circle cx="2.1" cy="2.1" r="1.45" fill="var(--${c})"/></pattern>`).join("");
+  // draw big ones first so small stay clickable; new candidates on top
+  const order = [...pts].sort((a,b) => (a.classification==="new_candidate") - (b.classification==="new_candidate") || R(b)-R(a));
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Period versus depth of reported signals">
+    <defs>${defs}</defs>
+    <g class="axis">
+      ${xt.map(v => `<line class="gridl" x1="${X(v)}" x2="${X(v)}" y1="${m.t}" y2="${H-m.b}"/><text x="${X(v)}" y="${H-m.b+18}" text-anchor="middle">${tl(v)}</text>`).join("")}
+      ${yt.map(v => `<line class="gridl" y1="${Y(v)}" y2="${Y(v)}" x1="${m.l}" x2="${W-m.r}"/><text x="${m.l-8}" y="${Y(v)+4}" text-anchor="end">${tl(v)}</text>`).join("")}
+      <rect x="${m.l}" y="${m.t}" width="${W-m.l-m.r}" height="${H-m.t-m.b}" fill="none" stroke="var(--ink)" stroke-width="3"/>
+      <text x="${(W+m.l)/2}" y="${H-6}" text-anchor="middle" style="font-weight:700;text-transform:uppercase">Period (days)</text>
+      <text transform="translate(16 ${(H-m.b+m.t)/2}) rotate(-90)" text-anchor="middle" style="font-weight:700;text-transform:uppercase">Depth (ppm)</text>
+    </g>
+    ${order.map(p => { const x=X(p.period), y=Y(p.depth_ppm), r=R(p), c=cinfo(p.classification).c;
+      return `<g class="pt" data-k="${p._k}">
+        <circle cx="${x+2.2}" cy="${y+1.6}" r="${r}" fill="var(--${c})" style="mix-blend-mode:multiply" opacity=".85"/>
+        <circle class="face" cx="${x}" cy="${y}" r="${r}" fill="url(#ht-${c})" stroke="var(--ink)" stroke-width="2"/>
+        ${p.classification==="new_candidate" ? `<circle cx="${x}" cy="${y}" r="${r+5}" fill="none" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="3 3"/>` : ""}
+      </g>`; }).join("")}
+  </svg>
+  <div class="legend">${ORDER.filter(k => pts.some(p => p.classification===k)).map(k => `<span><i style="--c:${cvar(k)}"></i>${esc(cinfo(k).l)}</span>`).join("")}<span>· dot size ∝ √SNR</span></div>`;
+  const tip = $("#tip");
+  el.querySelectorAll(".pt").forEach(g => {
+    const s = SIGS.find(x => x._k === g.dataset.k);
+    g.onmousemove = e => { tip.style.display="block"; tip.style.left=(e.clientX+14)+"px"; tip.style.top=(e.clientY+14)+"px";
+      tip.innerHTML = `<b>${esc(s.target)} · ${esc(s.signal_id)}</b><br>P = ${fmt(s.period,6)} d · ${fmt(s.depth_ppm)} ppm<br>SNR ${fmt(s.snr,3)} · SDE ${fmt(s.sde,3)}<br>${tag(s.classification)}`; };
+    g.onmouseleave = () => tip.style.display = "none";
+    g.onclick = () => { tip.style.display="none"; openDetail(s); };
+  });
+}
+
+/* ---------- classification bars */
+function renderBars(){
+  const sigs = filtered(true);
+  const counts = {}; sigs.forEach(s => counts[s.classification] = (counts[s.classification]||0)+1);
+  const keys = [...ORDER.filter(k => counts[k]), ...Object.keys(counts).filter(k => !ORDER.includes(k))];
+  const max = Math.max(1, ...Object.values(counts));
+  $("#bars").innerHTML = `<h4 style="font:400 16px var(--display);text-transform:uppercase;margin:0 0 6px">By result</h4>` +
+    (keys.length ? keys.map(k => `<div class="bar ${state.cls.size && !state.cls.has(k) ? "off":""}" data-k="${k}">
+      <span class="lab">${esc(cinfo(k).l)}</span>
+      <span class="track"><span class="fill ht" style="--c:${cvar(k)};--s:6px;width:${counts[k]/max*100}%;display:block"></span></span>
+      <span class="cnt">${counts[k]}</span></div>`).join("")
+      : `<div class="empty">Nothing yet</div>`) +
+    `<p class="meta" style="margin-top:14px">Click a bar or a chip to filter the plot and the table.</p>`;
+  document.querySelectorAll(".bar").forEach(b => b.onclick = () => toggleCls(b.dataset.k));
+}
+
+function toggleCls(k){ state.cls.has(k) ? state.cls.delete(k) : state.cls.add(k); render(); }
+
+function renderChips(){
+  const present = new Set(filtered(true).map(s => s.classification));
+  $("#chips").innerHTML = ORDER.filter(k => present.has(k) || state.cls.has(k)).map(k =>
+    `<button class="chip ${state.cls.has(k)?"on":""} ${cinfo(k).dk?"dk":""}" style="--c:${cvar(k)}" data-k="${k}">${esc(cinfo(k).l)}</button>`).join("");
+  document.querySelectorAll("#chips .chip").forEach(c => c.onclick = () => toggleCls(c.dataset.k));
+}
+$("#clear").onclick = () => { state.cls.clear(); state.q=""; $("#q").value=""; state.run="all"; $("#runsel").value="all"; render(); };
+$("#q").oninput = e => { state.q = e.target.value; renderScatter(); renderTable(); };
+
+function buildRunSel(){
+  $("#runsel").innerHTML = `<option value="all">All runs (${DATA.runs.length})</option>` +
+    DATA.runs.map(r => `<option value="${esc(r.id)}">${esc(r.id)}</option>`).join("");
+  if (state.run !== "all" && !DATA.runs.some(r => r.id === state.run)) state.run = "all";
+  $("#runsel").value = state.run;
+}
+$("#runsel").onchange = e => { state.run = e.target.value; render(); };
+
+/* ---------- table */
+const COLS = [
+  ["target","Target"], ["signal_id","Signal"], ["period","Period (d)",1], ["depth_ppm","Depth (ppm)",1],
+  ["radius_earth","R (R⊕)",1], ["snr","SNR",1], ["sde","SDE",1], ["known","In catalogues"], ["classification","Result"], ["run","Run"],
+];
+function renderTable(){
+  let rows = filtered();
+  const rank = k => { const i = ORDER.indexOf(k); return i < 0 ? 99 : i; };
+  if (state.sort === "default") rows.sort((a,b) => rank(a.classification)-rank(b.classification) || (b.snr||0)-(a.snr||0));
+  else rows.sort((a,b) => { const A=a[state.sort], B=b[state.sort];
+    const r = (typeof A === "number" || typeof B === "number") ? (A??-Infinity)-(B??-Infinity) : String(A??"").localeCompare(String(B??""));
+    return state.asc ? r : -r; });
+  $("#tbl").innerHTML = `<thead><tr>${COLS.map(([k,l,n]) => `<th data-k="${k}" class="${n?"num":""} ${state.sort===k?"sorted"+(state.asc?" asc":""):""}">${l}</th>`).join("")}</tr></thead>
+  <tbody>${rows.length ? rows.map(s => `<tr class="r" data-k="${s._k}">
+    <td><b>${esc(s.target)}</b></td><td>${esc(s.signal_id)}</td>
+    <td class="num">${fmt(s.period,7)}</td><td class="num">${fmt(s.depth_ppm)}</td>
+    <td class="num">${fmt(s.radius_earth,3)}${s.star_assumed?"*":""}</td>
+    <td class="num">${fmt(s.snr,3)}</td><td class="num">${fmt(s.sde,3)}</td>
+    <td>${esc(s.known)}</td><td>${tag(s.classification)}</td><td class="meta">${esc(s.run)}</td></tr>`).join("")
+    : `<tr><td colspan="${COLS.length}"><div class="empty">No signals match</div></td></tr>`}</tbody>`;
+  document.querySelectorAll("#tbl th").forEach(th => th.onclick = () => {
+    const k = th.dataset.k; if (state.sort === k) state.asc = !state.asc; else { state.sort = k; state.asc = false; } renderTable(); });
+  document.querySelectorAll("#tbl tr.r").forEach(tr => tr.onclick = () => openDetail(SIGS.find(s => s._k === tr.dataset.k)));
+}
+
+/* ---------- runs */
+function renderRuns(){
+  if (!DATA.runs.length){ $("#runs").innerHTML = `<div class="panel empty" style="grid-column:1/-1">No runs found in ${esc(DATA.runs_dir||"")}</div>`; return; }
+  $("#runs").innerHTML = DATA.runs.map(r => {
+    const tot = Object.values(r.counts).reduce((a,b)=>a+b,0) || 1, m = r.manifest || {}, sr = m.search || {};
+    const keys = Object.keys(r.counts).sort((a,b) => ORDER.indexOf(a)-ORDER.indexOf(b));
+    const gpu = m.gpu ? (typeof m.gpu === "object" ? (m.gpu.name || m.gpu.device || JSON.stringify(m.gpu)) : m.gpu) : null;
+    const slurm = m.slurm && typeof m.slurm !== "object" ? m.slurm : null;
+    return `<div class="run ${state.run===r.id?"sel":""}" data-id="${esc(r.id)}">
+      <h3>${esc(r.title)}</h3><div class="meta">${esc(r.id)}</div>
+      <div class="stack">${keys.map(k => `<span class="ht" style="--c:${cvar(k)};--s:5px;flex:${r.counts[k]/tot}" title="${esc(cinfo(k).l)}: ${r.counts[k]}"></span>`).join("")}</div>
+      <dl>
+        <dt>Targets</dt><dd>${r.targets.length}</dd>
+        <dt>Signals</dt><dd>${r.signals.length}</dd>
+        ${m.started_utc?`<dt>Started</dt><dd>${esc(String(m.started_utc).replace("T"," ").slice(0,19))} UTC</dd>`:""}
+        ${sr.search_method?`<dt>Search</dt><dd>${esc(sr.search_method.toUpperCase())}${sr.author?" · "+esc(sr.author):""}</dd>`:""}
+        ${m.backend?`<dt>Backend</dt><dd>${esc(m.backend)}</dd>`:""}
+        ${gpu?`<dt>GPU</dt><dd>${esc(gpu)}</dd>`:""}
+        ${m.host?`<dt>Host</dt><dd>${esc(m.host)}</dd>`:""}
+        ${slurm?`<dt>Slurm</dt><dd>${esc(slurm)}</dd>`:""}
+      </dl></div>`; }).join("");
+  document.querySelectorAll(".run").forEach(el => el.onclick = () => {
+    state.run = state.run === el.dataset.id ? "all" : el.dataset.id; $("#runsel").value = state.run; render();
+    window.scrollTo({top:0, behavior:"smooth"}); });
+}
+
+function renderErrors(){
+  const runs = state.run === "all" ? DATA.runs : DATA.runs.filter(r => r.id === state.run);
+  const errs = runs.flatMap(r => r.targets.filter(t => t.status === "error").map(t => ({...t, run:r.id})));
+  $("#errsec").hidden = !errs.length;
+  $("#errs").innerHTML = `<thead><tr><th>Target</th><th>Error</th><th>Run</th></tr></thead><tbody>` +
+    errs.map(t => `<tr><td><b>${esc(t.target)}</b></td><td>${esc(t.error)}</td><td class="meta">${esc(t.run)}</td></tr>`).join("") + "</tbody>";
+}
+
+/* ---------- detail */
+function openDetail(s){
+  if (!s) return;
+  const rec = s.record || {}, v = rec.vetting || {}, x = rec.crossmatch || {}, star = rec.star || {};
+  const src = s.plot_data || (s.plot ? `file/${encodeURIComponent(s.run)}/${s.plot.split("/").map(encodeURIComponent).join("/")}` : null);
+  const checks = v.checks || [];
+  const starKeys = ["Teff","rad","mass","logg","rho","Tmag","ra","dec","source"].filter(k => star[k] !== undefined && star[k] !== null);
+  const d = $("#dlg");
+  d.innerHTML = `
+  <div class="dhead" style="--c:color-mix(in srgb, ${cvar(s.classification)} 70%, var(--card))">
+    <div><div class="meta" style="opacity:1;font-weight:700">${esc(s.run)}</div>
+    <h3>${esc(s.target)} · ${esc(s.signal_id)}</h3><div style="margin-top:8px">${tag(s.classification)}</div></div>
+    <button class="x" aria-label="Close">×</button>
+  </div>
+  <div class="dbody">
+    <div class="kv">
+      <div><b>Period (d)</b><span>${fmt(s.period,7)}</span></div>
+      <div><b>Depth (ppm)</b><span>${fmt(s.depth_ppm)}</span></div>
+      <div><b>Duration (h)</b><span>${fmt(s.duration_hours,3)}</span></div>
+      <div><b>SNR</b><span>${fmt(s.snr,3)}</span></div>
+      <div><b>SDE</b><span>${fmt(s.sde,3)}</span></div>
+      <div><b>Radius (R⊕)</b><span>${fmt(s.radius_earth,3)}</span>${s.star_assumed?`<em class="meta" style="display:block;font-size:11px">solar values assumed</em>`:""}</div>
+      <div><b>T0 (BTJD)</b><span style="font-size:16px">${fmt(s.t0,9)}</span></div>
+    </div>
+    ${src ? `<div class="plot"><img alt="Diagnostic plot for ${esc(s.target)} ${esc(s.signal_id)}" src="${src}" loading="lazy"></div>` : `<div class="box">No plot was saved for this signal.</div>`}
+    ${rec.summary ? `<div class="box"><h4>Summary</h4>${esc(rec.summary)}</div>` : ""}
+    <div class="two">
+      <div class="box"><h4>Vetting · ${esc((s.verdict||v.verdict||"–").replace(/_/g," "))}</h4>
+        ${checks.length ? `<table class="tbl"><thead><tr><th>Test</th><th class="num">Value</th><th class="num">Limit</th><th>Result</th></tr></thead><tbody>
+          ${checks.map(c => `<tr title="${esc(c.meaning||"")}"><td>${esc(String(c.test).replace(/_/g," "))}</td><td class="num">${fmt(c.value)}</td><td class="num">${fmt(c.threshold)}</td>
+          <td class="${c.passed===true?"pass":c.passed===false?"fail":"na"}">${c.passed===true?"PASS":c.passed===false?"FAIL":"n/a"}</td></tr>`).join("")}</tbody></table>`
+          : `<p>Failed tests: ${esc((s.failed_tests||[]).join(", ") || "none")}</p>`}
+        ${v.leo_fails && v.leo_fails.length ? `<p><b>LEO-Vetter flags:</b> ${esc(v.leo_fails.join(", "))}</p>` : ""}
+        ${v.leo_error ? `<p class="meta">${esc(v.leo_error)}</p>` : ""}
+        ${(v.cautions||[]).length ? `<p><b>Cautions:</b></p><ul>${v.cautions.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
+      </div>
+      <div class="box"><h4>Catalogues · known: ${esc(s.known)}</h4>
+        ${(s.crossmatch_summary||[]).length ? `<ul>${s.crossmatch_summary.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : "<p>No catalogue notes.</p>"}
+        <p><b>Not checked:</b> ${esc((s.unavailable||[]).join(", ") || "none")}</p>
+        ${x.checked_utc ? `<p class="meta">Checked ${esc(x.checked_utc)}</p>` : ""}
+        ${starKeys.length ? `<h4 style="margin-top:12px">Star (TIC)</h4><table class="tbl"><tbody>${starKeys.map(k => `<tr><td>${esc(k)}</td><td class="num">${fmt(star[k])}</td></tr>`).join("")}</tbody></table>` : ""}
+      </div>
+    </div>
+    ${(rec.next_steps||[]).length ? `<div class="box" style="background:color-mix(in srgb,var(--yellow) 35%,var(--paper))"><h4>Follow-up needed</h4><ol>${rec.next_steps.map(n => `<li>${esc(n)}</li>`).join("")}</ol></div>` : ""}
+    ${rec.status_statement ? `<p class="meta">${esc(rec.status_statement)}</p>` : ""}
+  </div>`;
+  d.querySelector(".x").onclick = () => d.close();
+  d.onclick = e => { if (e.target === d) d.close(); };
+  d.showModal();
+}
+
+load().catch(e => { document.querySelector(".wrap").insertAdjacentHTML("afterbegin", `<div class="stamp"><b>Error</b><span>Could not load results: ${esc(e.message)}</span></div>`); });
+</script>
+</body>
+</html>

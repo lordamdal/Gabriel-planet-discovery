@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 from . import __version__
-from .config import DEFAULT_MODEL, SearchConfig
+from .config import DEFAULT_MODEL, SearchConfig, default_home
 
 try:
     from rich.console import Console
@@ -124,7 +124,7 @@ def cmd_doctor(a) -> int:
     say(f"  data home: {cfg.home} (set PLANET_AGENT_HOME to change)")
     say(f"  ANTHROPIC_API_KEY: {'set' if os.environ.get('ANTHROPIC_API_KEY') else 'not set (needed only for the agent)'}")
     import requests
-    for name, url in (("MAST (light curves)", "https://mast.stsci.edu/api/v0/invoke"),
+    for name, url in (("MAST (light curves)", "https://mast.stsci.edu/"),
                       ("NASA Exoplanet Archive", "https://exoplanetarchive.ipac.caltech.edu/TAP/sync?query=select+top+1+pl_name+from+ps&format=csv"),
                       ("ExoFOP-TESS", "https://exofop.ipac.caltech.edu/tess/"),
                       ("Gaia archive", "https://gea.esac.esa.int/tap-server/tap/availability")):
@@ -237,7 +237,8 @@ def cmd_batch(a) -> int:
         n = int(os.environ.get("SLURM_ARRAY_TASK_COUNT", 1))
     part = ts[i::n]
     say(f"Chunk {i}/{n}: {len(part)} of {len(ts)} targets")
-    out = run_hunt(part, _cfg(a), name=f"batch-{i:04d}-of-{n:04d}", progress=progress,
+    prefix = f"{a.name}-" if a.name else ""
+    out = run_hunt(part, _cfg(a), name=f"{prefix}batch-{i:04d}-of-{n:04d}", progress=progress,
                    plots=not a.no_plots)
     _show_results(out)
     return 0
@@ -304,6 +305,17 @@ def cmd_audit(a) -> int:
     for u in r["ungrounded"][:30]:
         say(f"  {u['value']}: …{u['context']}…")
     return 0 if r["passed"] else 1
+
+
+def cmd_web(a) -> int:
+    from . import web
+    runs = Path(a.runs) if a.runs else Path(a.home or default_home()) / "runs"
+    if a.export:
+        out = web.export(runs, Path(a.export))
+        say(f"Wrote {out} (open it in any browser; plots are embedded)")
+        return 0
+    web.serve(runs, host=a.host, port=a.port)
+    return 0
 
 
 def cmd_mcp(a) -> int:
@@ -379,6 +391,7 @@ def build_parser() -> argparse.ArgumentParser:
     common(sp)
     targets(sp)
     sp.add_argument("--chunk", help="i/n (default from SLURM_ARRAY_TASK_ID/COUNT)")
+    sp.add_argument("--name", help="prefix for the run directory names")
     sp.add_argument("--no-plots", action="store_true")
     sp.set_defaults(fn=cmd_batch)
 
@@ -406,6 +419,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("run_dir")
     sp.add_argument("--text", help="audit this file instead of agent_report.md")
     sp.set_defaults(fn=cmd_audit)
+
+    sp = sub.add_parser("web", help="browse results in a web page (serve or --export one HTML file)")
+    sp.add_argument("--home", help="data and runs directory (default $PLANET_AGENT_HOME or ./planet-agent-data)")
+    sp.add_argument("--runs", help="runs directory (default HOME/runs)")
+    sp.add_argument("--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1)")
+    sp.add_argument("--port", type=int, default=8765)
+    sp.add_argument("--export", metavar="FILE.html", help="write one self-contained HTML file instead of serving")
+    sp.set_defaults(fn=cmd_web)
 
     sp = sub.add_parser("mcp", help="run the MCP server (stdio) for Claude Code")
     sp.set_defaults(fn=cmd_mcp)
