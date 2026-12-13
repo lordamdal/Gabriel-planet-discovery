@@ -23,7 +23,8 @@ EXOARCHIVE_TAP = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync"
 EXOFOP_CTOI = "https://exofop.ipac.caltech.edu/tess/download_ctoi.php?sort=ctoi&output=csv"
 TESS_EB_VIZIER = "J/ApJS/258/16"          # Prsa et al. 2022, TESS eclipsing binaries (sectors 1-26)
 HARMONICS = (1.0, 2.0, 3.0, 0.5, 1 / 3, 1.5, 2 / 3)
-CORE_CATALOGS = ("confirmed_planets", "toi", "ctoi")
+CORE_CATALOGS = ("confirmed_planets", "toi", "ctoi", "nearby_known")
+NEARBY_RADIUS_ARCMIN = 3.0      # ~8.5 TESS pixels: light from a known TOI/planet host this close can leak in
 
 
 def period_match(p_signal: float, p_known: float, tol: float = 0.005) -> float | None:
@@ -104,6 +105,64 @@ def check_ctoi(tic: int, period: float, cache_dir: Path) -> dict:
                     "user_disposition": r.get("User Disposition"), "notes": r.get("Notes")})
     return {"status": "checked", "source": "ExoFOP-TESS CTOI list", **meta, "n_ctois_on_star": len(out),
             "ctois": out, "matches": [m for m in out if m["harmonic"] is not None]}
+
+
+def _sep_arcmin(ra1, dec1, ra2, dec2) -> float:
+    r = np.radians
+    c = (np.sin(r(dec1)) * np.sin(r(dec2)) + np.cos(r(dec1)) * np.cos(r(dec2)) * np.cos(r(ra1 - ra2)))
+    return float(np.degrees(np.arccos(np.clip(c, -1, 1))) * 60)
+
+
+def check_nearby_known(tic: int, ra: float, dec: float, period: float, cache_dir: Path,
+                       radius_arcmin: float = NEARBY_RADIUS_ARCMIN) -> dict:
+    """Known TOIs, CTOIs and confirmed planets on *other* stars within a few TESS pixels.
+
+    A transit of a nearby known object leaks into the target's aperture (TESS pixels are 21").
+    Found on real data: TIC 55452503 showed TOI 336.01, which belongs to TIC 55452495, 1.5'
+    away, at the same period. A period match here means the signal is a blend of a known one.
+    """
+    d = radius_arcmin / 60
+    dra = d / max(np.cos(np.radians(dec)), 1e-3)
+    box = (f"ra between {ra - dra:.6f} and {ra + dra:.6f} and dec between {dec - d:.6f} and {dec + d:.6f}")
+    q_toi = f"select toi,tid,pl_orbper,tfopwg_disp,ra,dec from toi where {box}"
+    q_pl = f"select pl_name,pl_orbper,tic_id,ra,dec from pscomppars where {box}"
+    txt, meta = _cached(cache_dir, f"nearby_{tic}_{radius_arcmin:g}.json", 24,
+                        lambda: json.dumps({"toi": _tap(q_toi), "planets": _tap(q_pl)}))
+    got = json.loads(txt)
+    near = []
+    for r in got["toi"]:
+        if int(r["tid"]) == tic:
+            continue
+        near.append({"kind": "toi", "name": f"TOI {r['toi']}", "tic": int(r["tid"]), "period": r.get("pl_orbper"),
+                     "disposition": r.get("tfopwg_disp"), "sep_arcmin": _sep_arcmin(ra, dec, r["ra"], r["dec"])})
+    for r in got["planets"]:
+        if parse_tic(str(r.get("tic_id") or "")) == tic:
+            continue
+        near.append({"kind": "planet", "name": r["pl_name"], "tic": parse_tic(str(r.get("tic_id") or "")),
+                     "period": r.get("pl_orbper"), "sep_arcmin": _sep_arcmin(ra, dec, r["ra"], r["dec"])})
+    ctxt, _ = _cached(cache_dir, "exofop_ctoi.csv", 24, lambda: _http_get(EXOFOP_CTOI, timeout=120))
+    for r in csv.DictReader(io.StringIO(ctxt)):
+        try:
+            cra, cdec = float(r["RA"]), float(r["Dec"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if abs(cdec - dec) > d or parse_tic(r.get("TIC ID", "")) == tic:
+            continue
+        sep = _sep_arcmin(ra, dec, cra, cdec)
+        if sep <= radius_arcmin:
+            try:
+                per = float(r.get("Period (days)") or "nan")
+            except ValueError:
+                per = float("nan")
+            near.append({"kind": "ctoi", "name": f"CTOI {r.get('CTOI')}", "tic": parse_tic(r.get("TIC ID", "")),
+                         "period": per, "sep_arcmin": sep})
+    near = [n for n in near if n["sep_arcmin"] <= radius_arcmin]
+    for n in near:
+        n["harmonic"] = period_match(period, n["period"]) if n["period"] else None
+    return {"status": "checked", "source": f"NASA Exoplanet Archive TOI + pscomppars and ExoFOP CTOIs "
+                                           f"within {radius_arcmin:g}'", **meta,
+            "n_known_nearby": len(near), "nearby": near,
+            "matches": [n for n in near if n["harmonic"] is not None]}
 
 
 VIZIER_MIRRORS = ("vizier.cds.unistra.fr", "vizier.cfa.harvard.edu")
@@ -207,6 +266,7 @@ def crossmatch(target: str, signal: dict, star: dict, cache_dir: Path, offline: 
               "ctoi": lambda: check_ctoi(tic, P, cache_dir),
               "tess_eclipsing_binaries": lambda: check_tess_eb(tic, P, cache_dir)}
     if star.get("ra") is not None and star.get("dec") is not None:
+        checks["nearby_known"] = lambda: check_nearby_known(tic, star["ra"], star["dec"], P, cache_dir)
         checks["gaia_neighbors"] = lambda: check_gaia_neighbors(star["ra"], star["dec"],
                                                                 max(signal.get("depth", 0), 1e-6))
     for name, fn in checks.items():
@@ -230,6 +290,11 @@ def crossmatch(target: str, signal: dict, star: dict, cache_dir: Path, offline: 
     summary = []
     for c in matched:
         for m in results[c]["matches"]:
+            if c == "nearby_known":
+                summary.append(f"nearby_known: {m['name']} on TIC {m['tic']}, {m['sep_arcmin']:.2f}' away "
+                               f"(period ratio {m['harmonic']:.3g}): this signal is likely light from that "
+                               "star leaking into the aperture")
+                continue
             label = m.get("pl_name") or m.get("toi") or m.get("ctoi") or "EB catalogue entry"
             summary.append(f"{c}: {label} (period ratio {m['harmonic']:.3g})")
     if eb.get("in_catalog") and not eb.get("matches"):

@@ -145,3 +145,20 @@ def test_retry_then_give_up():
     assert _retry(flaky, "x", base_delay=0.0) == "ok" and len(calls) == 3
     with pytest.raises(DataUnavailable):
         _retry(lambda: 1 / 0, "y", attempts=2, base_delay=0.0)
+
+
+def test_nearby_known_signal_is_a_blend(tmp_path, monkeypatch):
+    """A known TOI on a star 1.5' away at the same period makes the signal a blend, not new."""
+    from planet_agent import crossmatch as xm
+    from planet_agent.pipeline import classify
+    def fake_tap(q):
+        if "from toi" in q and "between" in q:
+            return [{"toi": 336.01, "tid": 55452495, "pl_orbper": 17.7075892, "tfopwg_disp": "FP",
+                     "ra": 70.6702790, "dec": -64.8852090}]
+        return []
+    monkeypatch.setattr(xm, "_tap", fake_tap)
+    monkeypatch.setattr(xm, "_http_get", lambda *a, **k: "TIC ID,CTOI,RA,Dec,Period (days)\n")
+    r = xm.check_nearby_known(55452503, 70.6351039, -64.9044688, 17.7076, tmp_path)
+    assert r["matches"] and abs(r["matches"][0]["sep_arcmin"] - 1.46) < 0.02
+    x = {"catalogs": {"nearby_known": r}, "is_known": True}
+    assert classify({"verdict": "passes_automated_vetting"}, x) == "astrophysical_false_positive"

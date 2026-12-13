@@ -22,6 +22,8 @@ def classify(vetting: dict | None, xmatch: dict | None) -> str:
         return "known_planet_recovered"
     if cats.get("toi", {}).get("matches") or cats.get("ctoi", {}).get("matches"):
         return "known_toi_or_ctoi_recovered"
+    if cats.get("nearby_known", {}).get("matches"):
+        return "astrophysical_false_positive"     # a known signal from a neighbouring star (blend)
     verdict = (vetting or {}).get("verdict")
     if verdict == "likely_false_alarm":
         return "false_alarm"
