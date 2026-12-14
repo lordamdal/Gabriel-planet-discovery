@@ -21,6 +21,9 @@ with `srun` die when the login session ends.
 | `check_preregistration.py` | Do frozen transit predictions hold in data taken after they were written? Verifies the SHA-256 first. | `check_preregistration.py PREREG.json RA DEC [MIN_SECTOR]` |
 | `triceratops_prep.py` | Folded, binned TESS-SPOC light curve and the real apertures, as TRICERATOPS input. | `triceratops_prep.py TIC P T0 DUR_H OUT.npz [SECTORS] [BIN_MIN]` |
 | `triceratops_fpp.py` | TRICERATOPS false-positive probabilities (FPP, NFPP) per scenario. Needs its own venv: TRICERATOPS pins old numpy/scipy/astropy. | `triceratops_fpp.py OUT.npz N_RUNS [N_DRAWS]` |
+| `review_new.sh` | Runs `deepcheck.py` and `redetrend.py` once on every unreviewed `new_candidate` in matching runs. | `review_new.sh RUN_PATTERN [AUTHOR]` |
+| `summarize_review.py` | One line per reviewed signal: seasons, SAP, random phases, detrending; survives or drop. | `summarize_review.py REVIEW_DIR` |
+| `gaia_recheck.py` | Reruns the Gaia DR3 neighbour check where a run could not reach Gaia. | `gaia_recheck.py RUN_PATTERN OUT.json` |
 | `build_followup.py` | Writes the dashboard's Follow-up records from the outputs above (written for the December 2026 checks). | `build_followup.py` |
 
 Rules: every number in a follow-up record must come from one of these outputs, and passing
