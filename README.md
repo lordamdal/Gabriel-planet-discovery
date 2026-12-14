@@ -105,7 +105,7 @@ list; submitting the search is left to you.
 The dashboard's **Follow-up** tab shows signals checked by hand after the search: one JSON per
 target in `$PLANET_AGENT_HOME/followup/` (figures in `followup/img/`), each test with its
 question, verdict (passed, failed, weak support, inconclusive), result and the log or file it
-came from. These records are not written by the pipeline, and passing them keeps a signal a
+came from. The scripts that run these checks are in `followup/` (see `followup/README.md`). These records are not written by the pipeline, and passing them keeps a signal a
 candidate; it does not make it a planet. The agent has the same abilities as tools
 (`list_candidates`, `list_new_sectors`, `check_new_data`, `propose_targets`), so
 `planet-agent agent "Check our candidates for new TESS data and propose 300 new stars"` works

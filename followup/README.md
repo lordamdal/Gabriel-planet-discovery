@@ -1,0 +1,25 @@
+# Follow-up checks
+
+Scripts used to check signals by hand after the search (they are not part of the pipeline and
+do not change any classification). They read light curves and cutouts through `planet_agent`,
+use `$PLANET_AGENT_HOME` for the cache, and write logs and JSON to `$FOLLOWUP_OUT`
+(default `./followup-out`). Run the long ones with `sbatch` (see `example.sbatch`): jobs started
+with `srun` die when the login session ends.
+
+`candidate.json` below is a run's `candidates/<TIC>_s<n>.json`.
+
+| Script | Question it answers | Usage |
+|---|---|---|
+| `deepcheck.py` | Is the dip in every season, in SAP as well as PDCSAP flux, and how often is a random phase as deep? | `deepcheck.py candidate.json [outdir]` |
+| `redetrend.py` | Does a fresh search with 0.75, 1.5 and 2.5 d detrending windows return the same period? | `redetrend.py "TIC n" PERIOD [AUTHOR]` |
+| `scout_control.py` | Does our TESSCut aperture photometry recover the dip in sectors where the official light curve shows it? | `scout_control.py TARGET P T0 DUR_H DEPTH_PPM RA DEC SECTORS` |
+| `scout_split.py` | In new sectors, is the dip at the predicted time or offset, per time range? (sector groups are set for TIC 32154846; edit `groups`) | `scout_split.py TARGET P T0 DUR_H DEPTH_PPM RA DEC` |
+| `joint_search.py` | With all data, where does the period land and is the dip in every time range? (labels set for TIC 32154846) | `joint_search.py candidate.json` |
+| `holdout.py` | Prediction test: fit on early sectors only, measure later sectors at the predicted times without refitting. | `holdout.py candidate.json [TRAIN_MAX=69] [TEST_MIN=87]` |
+| `tesscut_centroid.py` | Difference-image centroid on TESSCut cutouts: where is the in-transit light loss? | `tesscut_centroid.py candidate.json [outdir]` |
+| `pixel_depth_map.py` | PSF amplitude of the dimming at the target and at each Gaia neighbour, against random phases. | `pixel_depth_map.py candidate.json [outdir] [N_NULL]` |
+| `check_preregistration.py` | Do frozen transit predictions hold in data taken after they were written? Verifies the SHA-256 first. | `check_preregistration.py PREREG.json RA DEC [MIN_SECTOR]` |
+| `build_followup.py` | Writes the dashboard's Follow-up records from the outputs above (written for the December 2026 checks). | `build_followup.py` |
+
+Rules: every number in a follow-up record must come from one of these outputs, and passing
+them keeps a signal a candidate; it does not make it a planet.
