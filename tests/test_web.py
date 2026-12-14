@@ -98,3 +98,35 @@ def test_cache_rereads_changed_runs(tmp_path):
     import shutil
     shutil.rmtree(run)
     assert cache.data()["runs"] == []
+
+
+def test_data_sources_and_scout_section(tmp_path):
+    run = _fake_run(tmp_path / "runs")
+    ev = [
+        {"seq": 1, "kind": "data_provenance", "target": "TIC 1", "files": [
+            {"sector": 1, "author": "SPOC", "origin": "NASA/Ames", "data_release": 42,
+             "procver": "spoc-5.0.15-20201021", "sha256": "ab" * 32, "cadence_s": 120.0},
+            {"sector": 2, "author": "SPOC", "origin": "NASA/Ames", "data_release": 43},
+            {"sector": 5, "error": "404"}]},
+        {"seq": 2, "kind": "tool_result", "tool": "crossmatch_signal", "result": {"catalogs": {
+            "toi": {"status": "checked", "source": "NASA Exoplanet Archive TOI table",
+                    "retrieved_utc": "2026-12-13T00:00:00Z"},
+            "ctoi": {"status": "unavailable", "source": "ExoFOP-TESS CTOI list"}}}},
+    ]
+    (run / "events.jsonl").write_text("\n".join(json.dumps(e) for e in ev) + "\n")
+    scout_dir = tmp_path / "scout"
+    scout_dir.mkdir()
+    (scout_dir / "latest_scout_sectors.json").write_text(json.dumps({
+        "kind": "scout_sectors", "checked_utc": "2026-12-14T00:00:00Z",
+        "results": [{"target": "TIC 1", "period": 6.27, "new_sectors": [90],
+                     "check": {"status": "inconclusive", "timing_scan_depth": [1, 2]}}]}))
+    data = web.RunCache(tmp_path / "runs").data()
+    src = data["runs"][0]["sources"]
+    p = src["products"][0]
+    assert p["author"] == "SPOC" and p["n_files"] == 2 and p["sectors"] == [1, 2] and p["sha256"] == 1
+    assert p["procver"] == ["spoc-5.0.15"] and p["cadence_s"] == [120]
+    cats = {c["name"]: c for c in src["catalogs"]}
+    assert cats["toi"]["checked"] == 1 and cats["ctoi"]["unavailable"] == 1
+    assert data["scout"]["results"][0]["new_sectors"] == [90]
+    assert "timing_scan_depth" not in data["scout"]["results"][0]["check"]
+    assert web._sector_ranges([1, 2, 3, 5, 27, 28]) == "1-3, 5, 27-28"

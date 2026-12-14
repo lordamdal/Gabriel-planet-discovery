@@ -106,6 +106,24 @@ def build_server(cfg: SearchConfig | None = None):
     def target_status(target: str) -> str:
         return run("target_status", target=target)
 
+    @mcp.tool(description=d("list_candidates"))
+    def list_candidates(classes: list[str] | None = None) -> str:
+        return run("list_candidates", classes=classes)
+
+    @mcp.tool(description=d("list_new_sectors"))
+    def list_new_sectors(target: str, used_sectors: list[int] | None = None) -> str:
+        return run("list_new_sectors", target=target, used_sectors=used_sectors)
+
+    @mcp.tool(description=d("check_new_data"))
+    def check_new_data(target: str, period: float, t0: float, duration_hours: float,
+                       used_sectors: list[int], depth_ppm: float | None = None) -> str:
+        return run("check_new_data", target=target, period=period, t0=t0, duration_hours=duration_hours,
+                   used_sectors=used_sectors, depth_ppm=depth_ppm)
+
+    @mcp.tool(description=d("propose_targets"))
+    def propose_targets(kind: str, n: int) -> str:
+        return run("propose_targets", kind=kind, n=n)
+
     return mcp, ws
 
 

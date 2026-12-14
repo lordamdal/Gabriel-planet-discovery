@@ -137,6 +137,8 @@ dialog::backdrop{background:rgba(29,27,26,.45);backdrop-filter:grayscale(1)}
 .kv span{font:400 22px/1.1 var(--display)}
 .plot{border:var(--b);background:#fff;padding:6px;box-shadow:var(--sh)}
 .plot img{display:block;width:100%;height:auto;mix-blend-mode:multiply}
+.ph{font:400 15px/1.2 var(--display);text-transform:uppercase;margin:0 0 10px}
+.secs{max-width:260px;word-break:break-word}
 .box{border:var(--b);padding:12px 14px;background:var(--paper)}
 .box h4{font:400 16px var(--display);text-transform:uppercase;margin:0 0 8px}
 .box ul{margin:0;padding-left:18px}
@@ -189,12 +191,27 @@ footer{font-size:12px;opacity:.75;margin-top:40px;border-top:var(--b);padding-to
     <div class="runs" id="runs"></div>
   </section>
 
+  <section id="scoutsec" hidden>
+    <h2 style="--c:var(--orange)">New data</h2>
+    <p class="meta" id="scoutnote" style="margin:-6px 0 12px"></p>
+    <div class="panel scroll"><table class="tbl" id="scout"></table></div>
+  </section>
+
+  <section id="datasec">
+    <h2 style="--c:var(--teal)">Data sources</h2>
+    <p class="meta" id="datanote" style="margin:-6px 0 12px"></p>
+    <div class="grid2">
+      <div class="panel"><h3 class="ph">Light curves · archive files</h3><div class="scroll"><table class="tbl" id="prods"></table></div></div>
+      <div class="panel"><h3 class="ph">Catalogues · cross-match look-ups</h3><div class="scroll"><table class="tbl" id="cats"></table></div></div>
+    </div>
+  </section>
+
   <section id="errsec" hidden>
     <h2 style="--c:var(--red)">Targets with errors</h2>
     <div class="panel scroll"><table class="tbl" id="errs"></table></div>
   </section>
 
-  <footer>Built from <code>summary.json</code>, <code>manifest.json</code> and <code>candidates/*.json</code> in each run directory. Every number here comes from those files.</footer>
+  <footer>Built from <code>summary.json</code>, <code>manifest.json</code>, <code>events.jsonl</code> and <code>candidates/*.json</code> in each run directory. Every number here comes from those files.</footer>
 </div>
 
 <dialog id="dlg"></dialog>
@@ -251,7 +268,7 @@ function filtered(ignoreCls=false){
     (!q || [s.target, s.signal_id, s.run, cinfo(s.classification).l].join(" ").toLowerCase().includes(q)));
 }
 
-function render(){ renderTiles(); renderScatter(); renderBars(); renderChips(); renderTable(); renderRuns(); renderErrors(); }
+function render(){ renderTiles(); renderScatter(); renderBars(); renderChips(); renderTable(); renderRuns(); renderScout(); renderSources(); renderErrors(); }
 
 /* ---------- tiles */
 function renderTiles(){
@@ -413,6 +430,78 @@ function renderRuns(){
     window.scrollTo({top:0, behavior:"smooth"}); });
 }
 
+/* ---------- data sources: only what the runs' event logs recorded */
+const PRODUCT = {
+  "SPOC":      "SPOC 2-min light curves (MAST)",
+  "TESS-SPOC": "TESS-SPOC full-frame-image light curves, HLSP (MAST)",
+  "QLP":       "QLP full-frame-image light curves, HLSP (MAST)",
+};
+const CATNAME = {
+  confirmed_planets:"Confirmed planets", toi:"TESS Objects of Interest", ctoi:"Community TOIs",
+  tess_eclipsing_binaries:"TESS eclipsing binaries", nearby_known:"Known objects on nearby stars (3′)",
+  gaia_neighbors:"Gaia DR3 neighbours",
+};
+function renderSources(){
+  const runs = state.run === "all" ? DATA.runs : DATA.runs.filter(r => r.id === state.run);
+  const P = {}, C = {};
+  for (const r of runs){
+    const src = r.sources || {};
+    for (const p of src.products || []){
+      const k = p.author || "?";
+      const a = P[k] ||= {author:p.author, origin:p.origin, n_files:0, sha:0, stars:new Set(), sectors:new Set(), rel:new Set(), proc:new Set(), cad:new Set()};
+      a.n_files += p.n_files; a.sha += p.sha256 || 0;
+      (p.stars||[]).forEach(x => a.stars.add(x)); (p.sectors||[]).forEach(x => a.sectors.add(x));
+      (p.releases||[]).forEach(x => a.rel.add(x)); (p.procver||[]).forEach(x => a.proc.add(x)); (p.cadence_s||[]).forEach(x => a.cad.add(x));
+    }
+    for (const c of src.catalogs || []){
+      const a = C[c.name] ||= {name:c.name, source:c.source, checked:0, unavailable:0, last:null};
+      a.checked += c.checked; a.unavailable += c.unavailable; a.source = a.source || c.source;
+      if (c.last_retrieved && (!a.last || c.last_retrieved > a.last)) a.last = c.last_retrieved;
+    }
+  }
+  const ranges = xs => { const v=[...xs].map(Number).sort((a,b)=>a-b), o=[]; for(let i=0;i<v.length;){let j=i; while(j+1<v.length&&v[j+1]===v[j]+1) j++; o.push(i===j?`${v[i]}`:`${v[i]}–${v[j]}`); i=j+1;} return o.join(", "); };
+  const prods = Object.values(P);
+  $("#datanote").textContent = `${state.run === "all" ? "All runs" : state.run}: every file and catalogue below was recorded in the runs' events.jsonl, with file names and SHA-256 checksums kept in each candidate record.`;
+  $("#prods").innerHTML = `<thead><tr><th>Product</th><th class="num">Files</th><th class="num">Stars</th><th>Sectors</th><th>Data releases</th><th>Pipeline</th></tr></thead><tbody>` +
+    (prods.length ? prods.map(p => `<tr><td><b>${esc(PRODUCT[p.author] || p.author || "Synthetic or local files (no archive)")}</b><div class="meta">${esc(p.origin||"")}${p.cad.size?` · ${esc([...p.cad].sort((a,b)=>a-b).join("/"))} s cadence`:""}</div></td>
+      <td class="num">${p.n_files.toLocaleString()}<div class="meta">${p.sha===p.n_files?"all checksummed":`${p.sha} checksummed`}</div></td>
+      <td class="num">${p.stars.size.toLocaleString()}</td><td class="secs">${esc(ranges(p.sectors))}</td>
+      <td class="secs">${esc(ranges(p.rel))}</td><td class="meta">${esc([...p.proc].sort().slice(0,3).join(", "))}${p.proc.size>3?` +${p.proc.size-3}`:""}</td></tr>`).join("")
+      : `<tr><td colspan="6">No data provenance recorded for this selection.</td></tr>`) + "</tbody>";
+  const cats = Object.values(C);
+  $("#cats").innerHTML = `<thead><tr><th>Catalogue</th><th class="num">Checked</th><th class="num">Unavailable</th><th>Last retrieved (UTC)</th></tr></thead><tbody>` +
+    (cats.length ? cats.map(c => `<tr><td><b>${esc(CATNAME[c.name] || c.name)}</b><div class="meta">${esc(c.source||"")}</div></td>
+      <td class="num">${c.checked.toLocaleString()}</td><td class="num ${c.unavailable?"fail":""}">${c.unavailable.toLocaleString()}</td>
+      <td class="meta">${esc((c.last||"–").replace("T"," ").slice(0,19))}</td></tr>`).join("")
+      : `<tr><td colspan="4">No catalogue look-ups recorded for this selection.</td></tr>`) + "</tbody>";
+}
+
+/* ---------- new data (planet-agent scout sectors) */
+const SCOUT = {
+  dip_at_predicted_time: {l:"Dip at predicted time", c:"teal"},
+  expected_dip_not_seen: {l:"Expected dip not seen", c:"orange"},
+  inconclusive:          {l:"Inconclusive", c:"yellow"},
+  no_transit_in_data:    {l:"No transit in new data", c:"gray"},
+  error:                 {l:"Error", c:"red"},
+};
+function renderScout(){
+  const sc = DATA.scout;
+  $("#scoutsec").hidden = !(sc && (sc.results||[]).length);
+  if ($("#scoutsec").hidden) return;
+  $("#scoutnote").textContent = `planet-agent scout sectors · checked ${String(sc.checked_utc||"").replace("T"," ").replace("Z"," UTC")} · `
+    + "only sectors never used to find each signal are folded at its predicted times. A dip there is a consistency check, not a confirmation.";
+  $("#scout").innerHTML = `<thead><tr><th>Target</th><th class="num">Period (d)</th><th>Released FFI sectors</th><th>New sectors</th><th>Result in new data</th><th class="num">Depth (ppm)</th><th class="num">Expected</th><th class="num">σ vs random</th><th class="num">Transits</th></tr></thead><tbody>` +
+    sc.results.map(r => { const c = r.check || {}, st = c.status || (r.new_sectors && r.new_sectors.length ? "not checked" : "no new sectors"), k = SCOUT[st] || {l:st, c:"gray"};
+      const prods = [...new Set((r.new_data||[]).filter(d => !d.error).map(d => d.author))];
+      return `<tr><td><b>${esc(r.target)}</b><div class="meta">${esc(r.classification||"")} · ${esc(r.run||"")}</div></td>
+        <td class="num">${fmt(r.period,7)}</td><td class="secs">${esc((r.ffi_sectors||[]).length)} sectors</td>
+        <td class="secs">${esc((r.new_sectors||[]).join(", ")||"none")}${prods.length?`<div class="meta">${esc(prods.join(" · "))}</div>`:""}</td>
+        <td><span class="tag" style="--c:var(--${k.c})">${esc(k.l)}</span>${c.error?`<div class="meta">${esc(c.error)}</div>`:""}${c.depth_differs?`<div class="meta">depth differs ≥3σ</div>`:""}</td>
+        <td class="num">${c.depth!=null?`${fmt(c.depth*1e6)} ± ${fmt(c.depth_err*1e6,2)}`:"–"}</td>
+        <td class="num">${c.expected_depth!=null?fmt(c.expected_depth*1e6):"–"}</td>
+        <td class="num">${fmt(c.z_vs_random_phases,3)}</td><td class="num">${fmt(c.n_transits)}</td></tr>`; }).join("") + "</tbody>";
+}
+
 function renderErrors(){
   const runs = state.run === "all" ? DATA.runs : DATA.runs.filter(r => r.id === state.run);
   const errs = runs.flatMap(r => r.targets.filter(t => t.status === "error").map(t => ({...t, run:r.id})));
@@ -472,6 +561,8 @@ async function openDetail(s){
         ${starKeys.length ? `<h4 style="margin-top:12px">Star (TIC)</h4><table class="tbl"><tbody>${starKeys.map(k => `<tr><td>${esc(k)}</td><td class="num">${fmt(star[k])}</td></tr>`).join("")}</tbody></table>` : ""}
       </div>
     </div>
+    ${(rec.data_provenance||[]).length ? `<div class="box"><h4>Data used · ${rec.data_provenance.length} file(s)</h4><div class="scroll" style="max-height:220px"><table class="tbl"><thead><tr><th>Sector</th><th>Product</th><th>File</th><th class="num">Release</th><th>SHA-256</th></tr></thead><tbody>
+      ${rec.data_provenance.filter(f => !f.error).map(f => `<tr><td>${esc(f.sector)}</td><td>${esc(f.author)}</td><td class="meta" style="word-break:break-all">${esc(f.file)}</td><td class="num">${esc(f.data_release ?? "–")}</td><td class="meta" title="${esc(f.sha256||"")}">${esc((f.sha256||"–").slice(0,12))}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
     ${(rec.next_steps||[]).length ? `<div class="box" style="background:color-mix(in srgb,var(--yellow) 35%,var(--paper))"><h4>Follow-up needed</h4><ol>${rec.next_steps.map(n => `<li>${esc(n)}</li>`).join("")}</ol></div>` : ""}
     ${rec.status_statement ? `<p class="meta">${esc(rec.status_statement)}</p>` : ""}
   </div>`;

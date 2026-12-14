@@ -324,6 +324,47 @@ def cmd_web(a) -> int:
     return 0
 
 
+def cmd_scout(a) -> int:
+    """New data for known signals, or new stars to search."""
+    from . import scout
+    home = Path(a.home or default_home())
+    runs = home / "runs"
+    cfg = _cfg(a)
+    if a.what == "targets":
+        if not a.out:
+            say("scout targets needs --out", style="red")
+            return 2
+        r = scout.propose_targets(a.kind, a.n, runs, Path(a.out), progress=progress)
+        say(f"{r['n']} stars never searched before -> {r['list']} "
+            f"({r['n_already_searched_removed']} already-searched stars removed)")
+        say(f"To search them: sbatch slurm/hunt_array.sbatch {r['list']}  (check the partition and size first)")
+        return 0
+    if a.target:
+        if a.period is None or a.t0 is None or a.duration_hours is None:
+            say("--target needs --period, --t0 and --duration-hours (and --ra/--dec)", style="red")
+            return 2
+        from .data import fetch_star
+        st = fetch_star(a.target, cfg.cache_dir) if a.ra is None else {"ra": a.ra, "dec": a.dec}
+        entries = [{"target": a.target, "ra": st["ra"], "dec": st["dec"], "period": a.period, "t0": a.t0,
+                    "duration": a.duration_hours / 24, "depth": a.depth_ppm * 1e-6 if a.depth_ppm else None,
+                    "used_sectors": [int(x) for x in a.used.split(",")] if a.used else []}]
+    else:
+        classes = tuple(a.classes.split(","))
+        entries = scout.candidates_from_runs(runs, classes=classes, pattern=a.runs_glob)
+        say(f"{len(entries)} signal(s) of class {', '.join(classes)} in {runs}")
+    rep = scout.scout_sectors(entries, cfg.cache_dir, check=not a.no_check, progress=progress)
+    path = scout.write_report(rep, home)
+    for r in rep["results"]:
+        c = r.get("check") or {}
+        say(f"{r['target']} P={r.get('period')}: {len(r.get('new_sectors') or [])} new sector(s) "
+            f"{r.get('new_sectors')}; check: {c.get('status', 'not run')}"
+            + (f" (depth {c['depth'] * 1e6:.0f} +- {c['depth_err'] * 1e6:.0f} ppm, "
+               f"{c.get('z_vs_random_phases') or 0:.1f} sigma vs random phases, {c.get('n_transits')} transits)"
+               if c.get("depth") is not None else ""))
+    say(f"Wrote {path}")
+    return 0
+
+
 def cmd_mcp(a) -> int:
     from .mcp_server import main
     main()
@@ -437,6 +478,26 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--port", type=int, default=8765)
     sp.add_argument("--export", metavar="FILE.html", help="write one self-contained HTML file instead of serving")
     sp.set_defaults(fn=cmd_web)
+
+    sp = sub.add_parser("scout", help="find new data: new TESS sectors for signals, or new stars to search")
+    sp.add_argument("what", choices=("sectors", "targets"))
+    sp.add_argument("--home")
+    sp.add_argument("--classes", default="new_candidate",
+                    help="sectors: candidate classes to re-check (comma-separated)")
+    sp.add_argument("--runs-glob", default="*", help="sectors: only runs matching this pattern")
+    sp.add_argument("--target", help="sectors: one target instead of the runs' candidates")
+    sp.add_argument("--period", type=float)
+    sp.add_argument("--t0", type=float, help="BTJD")
+    sp.add_argument("--duration-hours", type=float)
+    sp.add_argument("--depth-ppm", type=float)
+    sp.add_argument("--ra", type=float)
+    sp.add_argument("--dec", type=float)
+    sp.add_argument("--used", help="sectors already used, comma-separated")
+    sp.add_argument("--no-check", action="store_true", help="sectors: list new sectors only")
+    sp.add_argument("--kind", choices=("2min", "mdwarf-ffi"), default="2min", help="targets: which builder")
+    sp.add_argument("--n", type=int, default=200, help="targets: list size")
+    sp.add_argument("--out", help="targets: output list file")
+    sp.set_defaults(fn=cmd_scout)
 
     sp = sub.add_parser("mcp", help="run the MCP server (stdio) for Claude Code")
     sp.set_defaults(fn=cmd_mcp)

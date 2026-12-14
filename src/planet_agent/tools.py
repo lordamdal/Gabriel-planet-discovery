@@ -375,6 +375,72 @@ class Workspace:
         st.reports[signal_id] = record
         return {"report_file": str(p), "classification": classification}
 
+    # ------------------------------------------------------------------ finding new data
+    def _radec(self, target: str) -> tuple[float, float]:
+        st = self._t(target)
+        star = st.star
+        if not star or star.get("ra") is None:
+            star = fetch_star(st.name, self.cfg.cache_dir, offline=self.cfg.offline)
+        if star.get("ra") is None:
+            raise ToolError(f"No coordinates for {st.name} in the TIC.")
+        return float(star["ra"]), float(star["dec"])
+
+    def tool_list_candidates(self, classes: list[str] | None = None) -> dict:
+        from . import scout
+        cl = tuple(classes or ["new_candidate"])
+        bad = [c for c in cl if c not in CLASSIFICATIONS]
+        if bad:
+            raise ToolError(f"unknown classes {bad}; use {list(CLASSIFICATIONS)}")
+        items = scout.candidates_from_runs(self.cfg.runs_dir, classes=cl)
+        for it in items:
+            it["depth_ppm"] = round(it.pop("depth") * 1e6, 1)
+            it["duration_hours"] = round(it.pop("duration") * 24, 3)
+        return {"runs_dir": str(self.cfg.runs_dir), "classes": list(cl), "n": len(items), "signals": items}
+
+    def tool_list_new_sectors(self, target: str, used_sectors: list[int] | None = None) -> dict:
+        from . import scout
+        st = self._t(target)
+        ra, dec = self._radec(st.name)
+        if used_sectors is None and st.raw is not None:
+            used_sectors = sorted({int(x) for x in np.unique(st.raw.sector) if x >= 0})
+        avail = scout.ffi_sectors(ra, dec)
+        used = set(used_sectors or [])
+        return {"target": st.name, "source": "MAST TESSCut sector list (released FFI sectors)",
+                "ffi_sectors": avail, "used_sectors": sorted(used),
+                "new_sectors": [x for x in avail if x not in used],
+                "note": "used_sectors come from the loaded light curve or the argument; with neither, "
+                        "every released sector is listed as new."}
+
+    def tool_check_new_data(self, target: str, period: float, t0: float, duration_hours: float,
+                            used_sectors: list[int], depth_ppm: float | None = None) -> dict:
+        from . import scout
+        st = self._t(target)
+        ra, dec = self._radec(st.name)
+        new = [x for x in scout.ffi_sectors(ra, dec) if x not in set(used_sectors)]
+        if not new:
+            return {"target": st.name, "new_sectors": [], "status": "no_new_sectors"}
+        self.progress(f"{st.name}: checking the ephemeris in {len(new)} new sector(s)")
+        lc = scout.new_sector_lightcurve(st.name, new, ra, dec, self.cfg.cache_dir,
+                                         progress=lambda m: self.progress(m))
+        self.log.event("data_provenance", target=st.name, files=lc.provenance, purpose="check_new_data")
+        chk = scout.check_ephemeris(lc, period, t0, duration_hours / 24,
+                                    depth_ppm * 1e-6 if depth_ppm else None)
+        for k in ("depth", "depth_err", "null_depth_mean", "null_depth_std", "expected_depth"):
+            if chk.get(k) is not None:
+                chk[k + "_ppm"] = round(chk.pop(k) * 1e6, 1)
+        chk.pop("timing_scan_depth", None); chk.pop("timing_scan_hours", None)
+        return {"target": st.name, "new_sectors": new, "data": lc.provenance, **chk}
+
+    def tool_propose_targets(self, kind: str, n: int) -> dict:
+        from . import scout
+        if not 1 <= int(n) <= 2000:
+            raise ToolError("n must be between 1 and 2000")
+        out = self.log.dir / f"proposed_{kind}_{int(n)}.txt"
+        r = scout.propose_targets(kind, int(n), self.cfg.runs_dir, out, progress=self.progress)
+        r["note"] = ("List written only. Searching it is a separate GPU job that a person submits "
+                     "(slurm/hunt_array.sbatch).")
+        return r
+
     def tool_target_status(self, target: str) -> dict:
         st = self._t(target)
         return {"target": st.name, "has_light_curve": st.raw is not None, "detrended": st.flat is not None,
@@ -509,4 +575,31 @@ TOOL_SPECS: dict[str, dict] = {
     "target_status": {
         "description": "What has been done so far for a target.",
         "input_schema": _obj({"target": T}, ["target"])},
+    "list_candidates": {
+        "description": "Signals recorded by earlier runs in this project's runs directory, with "
+                       "ephemeris, star coordinates and the sectors that were used. Default class: "
+                       "new_candidate.",
+        "input_schema": _obj({"classes": {"type": "array", "items": {"type": "string"},
+                                          "description": "classifications to list"}}, [])},
+    "list_new_sectors": {
+        "description": "Released TESS full-frame-image sectors covering the star (MAST TESSCut), "
+                       "and which of them were not used yet.",
+        "input_schema": _obj({"target": T, "used_sectors": {"type": "array", "items": {"type": "integer"}}},
+                             ["target"])},
+    "check_new_data": {
+        "description": "Fold ONLY the sectors not used before (official light curves, or aperture "
+                       "photometry on TESSCut cutouts where none exist) at the predicted transit times. "
+                       "Returns the depth there, its significance against random phases, a timing "
+                       "offset and status dip_at_predicted_time / expected_dip_not_seen / "
+                       "inconclusive. A consistency check, never a confirmation. Slow (downloads).",
+        "input_schema": _obj({"target": T, "period": NUM, "t0": NUM, "duration_hours": NUM,
+                              "used_sectors": {"type": "array", "items": {"type": "integer"}},
+                              "depth_ppm": NUM},
+                             ["target", "period", "t0", "duration_hours", "used_sectors"])},
+    "propose_targets": {
+        "description": "Write a list of n stars never searched in any run (kind '2min': SPOC 2-min "
+                       "stars; 'mdwarf-ffi': M dwarfs with FFI light curves). TOIs, CTOIs and known "
+                       "planet hosts are excluded. Only writes the list; does not start a search.",
+        "input_schema": _obj({"kind": {"type": "string", "enum": ["2min", "mdwarf-ffi"]},
+                              "n": {"type": "integer"}}, ["kind", "n"])},
 }

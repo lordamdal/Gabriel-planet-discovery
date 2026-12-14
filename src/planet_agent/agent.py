@@ -34,6 +34,10 @@ depths differ, or test sensitivity before calling a star quiet).
 with no match. It is never a 'discovered' or 'confirmed' planet. If any catalogue was \
 unavailable, the most you can say is 'inconclusive'.
 
+Finding new data (when the task asks for it)
+- list_candidates shows signals from earlier runs. list_new_sectors shows TESS sectors released since. check_new_data folds only data never used before at the predicted times: a dip there is an independent consistency check, still not a confirmation (blends are not excluded). 'expected_dip_not_seen' is an important negative result; report it.
+- propose_targets writes a list of stars never searched. It does not start a search; say how large it is and leave submitting the GPU job to a person.
+
 Honesty rules (these matter more than finding something)
 - Every number you write must come from a tool result. Do not estimate, round aggressively or \
 invent numbers; the run is audited automatically and invented numbers are flagged.
@@ -56,7 +60,12 @@ BLIND_NOTE = ("\n\nThis is a blind benchmark run: catalogue cross-matching is sw
 
 def _tool_defs(blind: bool = False) -> list[dict]:
     return [{"name": n, "description": s["description"], "input_schema": s["input_schema"]}
-            for n, s in TOOL_SPECS.items() if not (blind and n == "crossmatch_signal")]
+            for n, s in TOOL_SPECS.items() if not (blind and n in BLIND_HIDDEN)]
+
+
+# Blind benchmarks judge signals from the data alone: no catalogues, no earlier runs' labels.
+BLIND_HIDDEN = {"crossmatch_signal", "list_candidates", "list_new_sectors", "check_new_data",
+                "propose_targets"}
 
 
 def _tool_result_content(result: dict, max_chars: int = 20000) -> list[dict]:

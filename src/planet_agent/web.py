@@ -90,6 +90,77 @@ def _slim_candidate(c: dict | None) -> dict | None:
     }
 
 
+def _sector_ranges(secs) -> str:
+    """[1, 2, 3, 5, 27, 28] -> '1-3, 5, 27-28'."""
+    out, xs = [], sorted({int(x) for x in secs if x is not None and int(x) >= 0})
+    i = 0
+    while i < len(xs):
+        j = i
+        while j + 1 < len(xs) and xs[j + 1] == xs[j] + 1:
+            j += 1
+        out.append(f"{xs[i]}" if i == j else f"{xs[i]}-{xs[j]}")
+        i = j + 1
+    return ", ".join(out)
+
+
+def run_sources(run_dir: Path) -> dict:
+    """What data a run used, from its events log: archive files (data_provenance events) and
+    catalogue look-ups (crossmatch results). Only what the run recorded; nothing is inferred."""
+    products: dict[str, dict] = {}
+    catalogs: dict[str, dict] = {}
+    ev = run_dir / "events.jsonl"
+    if not ev.is_file():
+        return {"products": [], "catalogs": []}
+    with ev.open() as fh:
+        for line in fh:
+            if '"data_provenance"' not in line and '"crossmatch_signal"' not in line:
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if e.get("kind") == "data_provenance":
+                for f in e.get("files") or []:
+                    if not isinstance(f, dict) or f.get("error"):
+                        continue
+                    key = f"{f.get('author') or '?'}|{f.get('origin') or '?'}"
+                    p = products.setdefault(key, {"author": f.get("author"), "origin": f.get("origin"),
+                                                  "n_files": 0, "stars": set(), "sectors": set(),
+                                                  "releases": set(), "procver": set(), "cadence_s": set(),
+                                                  "sha256": 0})
+                    p["n_files"] += 1
+                    p["stars"].add(str(e.get("target")))
+                    if f.get("sector") is not None:
+                        p["sectors"].add(int(f["sector"]))
+                    if f.get("data_release") is not None:
+                        p["releases"].add(int(f["data_release"]))
+                    if f.get("procver"):
+                        p["procver"].add("-".join(str(f["procver"]).split("-")[:2]))   # e.g. spoc-5.0.15
+                    if f.get("cadence_s"):
+                        p["cadence_s"].add(round(float(f["cadence_s"])))
+                    p["sha256"] += bool(f.get("sha256"))
+            elif e.get("kind") == "tool_result" and e.get("tool") == "crossmatch_signal":
+                for name, c in ((e.get("result") or {}).get("catalogs") or {}).items():
+                    if not isinstance(c, dict):
+                        continue
+                    k = catalogs.setdefault(name, {"name": name, "source": None, "checked": 0,
+                                                   "unavailable": 0, "last_retrieved": None})
+                    if c.get("status") == "checked":
+                        k["checked"] += 1
+                        k["source"] = c.get("source") or k["source"]
+                    else:
+                        k["unavailable"] += 1
+                        k["source"] = k["source"] or c.get("source")
+                    r = c.get("retrieved_utc")
+                    if r and (k["last_retrieved"] is None or str(r) > k["last_retrieved"]):
+                        k["last_retrieved"] = str(r)
+    prods = [{**{k: v for k, v in p.items() if not isinstance(v, set)},
+              "stars": sorted(p["stars"]), "sectors": sorted(p["sectors"]),
+              "releases": sorted(p["releases"]), "procver": sorted(p["procver"]),
+              "cadence_s": sorted(p["cadence_s"])} for p in products.values()]
+    return {"products": prods, "catalogs": list(catalogs.values())}
+
+
 def load_run(run_dir: Path, with_records: bool = True) -> dict | None:
     """One run directory as the page needs it. Without records, each signal carries
     has_record instead of the (bulky) vetting detail; fetch it with load_record()."""
@@ -127,7 +198,7 @@ def load_run(run_dir: Path, with_records: bool = True) -> dict | None:
                    if k in cfg}
     return {"id": run_dir.name, "title": summary.get("title") or run_dir.name,
             "counts": summary.get("counts") or {}, "manifest": m,
-            "targets": targets, "signals": signals}
+            "targets": targets, "signals": signals, "sources": run_sources(run_dir)}
 
 
 def load_all(runs_dir: Path, with_records: bool = True) -> dict:
@@ -137,7 +208,7 @@ def load_all(runs_dir: Path, with_records: bool = True) -> dict:
             r = load_run(d, with_records)
             if r:
                 runs.append(r)
-    return {"runs_dir": str(runs_dir), "runs": runs}
+    return {"runs_dir": str(runs_dir), "runs": runs, "scout": load_scout(runs_dir)}
 
 
 def load_record(runs_dir: Path, run: str, target: str, signal_id: str) -> dict | None:
@@ -149,10 +220,22 @@ def load_record(runs_dir: Path, run: str, target: str, signal_id: str) -> dict |
     return _slim_candidate(_candidate_records(run_dir).get(f"{target}|{signal_id}"))
 
 
+def load_scout(runs_dir: Path) -> dict | None:
+    """Latest 'planet-agent scout sectors' report, kept next to the runs directory."""
+    d = _read_json(Path(runs_dir).parent / "scout" / "latest_scout_sectors.json")
+    if not isinstance(d, dict):
+        return None
+    for r in d.get("results", []):
+        c = r.get("check") or {}
+        c.pop("timing_scan_depth", None), c.pop("timing_scan_hours", None)
+    return d
+
+
 def _stamp(run_dir: Path) -> tuple:
     """Changes whenever the files load_run reads change."""
     out = []
-    for p in (run_dir / "summary.json", run_dir / "manifest.json", run_dir / "candidates"):
+    for p in (run_dir / "summary.json", run_dir / "manifest.json", run_dir / "candidates",
+              run_dir / "events.jsonl"):
         try:
             st = p.stat()
             out.append((st.st_mtime_ns, st.st_size))
@@ -185,7 +268,7 @@ class RunCache:
                     runs.append(hit[1])
             for gone in set(self._runs) - seen:
                 del self._runs[gone]
-            return {"runs_dir": str(self.runs_dir), "runs": runs}
+            return {"runs_dir": str(self.runs_dir), "runs": runs, "scout": load_scout(self.runs_dir)}
 
 
 class _Handler(BaseHTTPRequestHandler):
