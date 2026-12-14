@@ -3,7 +3,8 @@
 usage: python summarize_review.py REVIEW_DIR
 
 Pass rules (the ones used by hand so far; they flag, they do not classify):
-  seasons  every season's depth > 2 sigma above zero
+  seasons  every season agrees with the overall depth within 3 sigma, and every season measured
+           well enough to see it (error < half the overall depth) is > 2 sigma above zero
   sap      SAP depth > 50% of the PDCSAP depth
   null     no random-phase fold as deep as the signal
   detrend  the period is the top peak with all three windows ("ok"); if not, but the fold at
@@ -28,7 +29,9 @@ for p in sorted(d.glob("*.deepcheck.txt")):
         continue
     pd, sap = j["pdcsap_flux"], j["sap_flux"]
     seas = pd["seasons"]
-    ok_seas = all(s["depth_ppm"] > 2 * s["err_ppm"] for s in seas)
+    dall = pd["all"]["depth_ppm"]
+    ok_seas = all(abs(s["depth_ppm"] - dall) < 3 * s["err_ppm"] for s in seas) and \
+        all(s["depth_ppm"] > 2 * s["err_ppm"] for s in seas if s["err_ppm"] < dall / 2)
     ok_sap = sap["all"]["depth_ppm"] > 0.5 * pd["all"]["depth_ppm"]
     ok_null = pd["null_depths_ppm"]["fraction_at_or_above_observed"] == 0
     rd = [json.loads(line) for line in (d / f"{key}.redetrend.txt").read_text().splitlines() if line.strip()] \
