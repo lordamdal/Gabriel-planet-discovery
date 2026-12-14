@@ -54,3 +54,15 @@ def test_new_tools_are_registered_and_hidden_when_blind():
     names = {t["name"] for t in _tool_defs(blind=True)}
     assert not names & BLIND_HIDDEN
     assert "check_new_data" in {t["name"] for t in _tool_defs(blind=False)}
+
+
+def test_short_data_does_not_crash():
+    """A few days of data: many random phases contain no in-transit points."""
+    lc = make_lightcurve("SYN-SHORT", n_sectors=1, cadence_min=30, noise_ppm=600,
+                         planets=[{"period": 16.1, "t0": 2001.0, "duration": 0.06, "depth": 9e-4}], seed=14)
+    m = lc.time < lc.time.min() + 3.0
+    from planet_agent.data import LightCurveData
+    short = LightCurveData("SYN-SHORT", lc.time[m], lc.flux[m], lc.flux_err[m], lc.sector[m])
+    r = scout.check_ephemeris(short, 16.1, 2001.0, 0.06, expected_depth=9e-4, n_null=50)
+    assert r["status"] in ("inconclusive", "no_transit_in_data", "dip_at_predicted_time",
+                           "expected_dip_not_seen")

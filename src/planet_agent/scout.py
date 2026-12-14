@@ -32,6 +32,7 @@ from .provenance import to_jsonable
 
 TESSCUT_SECTORS = "https://mast.stsci.edu/tesscut/api/v0.1/sector?ra={ra}&dec={dec}&radius=0m"
 REPO = Path(__file__).resolve().parents[2]
+MAX_POINT_SCATTER = 0.05     # 5% per point: far noisier than any usable TESS light curve of these stars
 
 
 def _utc() -> str:
@@ -155,6 +156,14 @@ def new_sector_lightcurve(target: str, sectors: list[int], ra: float, dec: float
             prov.append({"sector": s, "error": "too few points"})
             continue
         sig = 1.4826 * np.median(np.abs(np.diff(fl) - np.median(np.diff(fl)))) / np.sqrt(2)
+        if not np.isfinite(sig) or sig > MAX_POINT_SCATTER:
+            # e.g. an aperture flux near zero after background subtraction: normalising by it
+            # blows the scatter up to order 1; such a sector would only add noise
+            prov.append({"sector": s, "error": f"point scatter {sig:.3g} above {MAX_POINT_SCATTER}; sector dropped",
+                         "author": info.get("author")})
+            if progress:
+                progress(f"{target} sector {s}: dropped (point scatter {sig:.3g})")
+            continue
         times.append(t); fluxes.append(fl); errs.append(np.full(len(t), max(sig, 1e-6)))
         secs.append(np.full(len(t), s)); prov.append(info)
         if progress:
@@ -190,16 +199,28 @@ def check_ephemeris(lc: LightCurveData, period: float, t0: float, duration: floa
 
     # random phases: same measurement where no transit is predicted
     rng = np.random.default_rng(seed)
-    null = []
-    for sh in rng.uniform(0.1, 0.9, n_null) * period:
-        null.append(refine_stats(flat, period, t0 + sh, duration)["depth"])
+    def depth_at(tt):
+        """Box depth at reference time tt, or None when no data fall in any box (short data)."""
+        php = ((flat.time - tt + 0.5 * period) % period) - 0.5 * period
+        if not (np.abs(php) < duration / 2).any():
+            return None
+        try:
+            return refine_stats(flat, period, tt, duration)["depth"]
+        except ValueError:
+            return None
+
+    null = [d for d in (depth_at(t0 + sh) for sh in rng.uniform(0.1, 0.9, n_null) * period) if d is not None]
+    if len(null) < 20:
+        return {"status": "inconclusive", "n_transits": len(epochs), "epochs": epochs,
+                "note": f"Too little data for a random-phase comparison ({len(null)} usable phases)."}
     null = np.array(null)
     z_null = float((depth - null.mean()) / null.std()) if null.std() > 0 else None
 
     # timing: where near the prediction is the dip deepest?
     offs = np.arange(-3 * duration, 3 * duration + 1e-9, duration / 6)
-    scan = [refine_stats(flat, period, t0 + o, duration)["depth"] for o in offs]
-    best = float(offs[int(np.argmax(scan))])
+    scan = [depth_at(t0 + o) for o in offs]
+    scan = [np.nan if d is None else d for d in scan]
+    best = float(offs[int(np.nanargmax(scan))])
 
     out = {"n_transits": len(epochs), "epochs": epochs, "n_points": int(len(flat.time)),
            "depth": depth, "depth_err": err, "red_noise_beta": beta,
