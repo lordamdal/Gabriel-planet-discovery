@@ -10,14 +10,24 @@ import glob
 import json
 import sys
 import time
+from pathlib import Path
 
 from planet_agent.config import default_home
 from planet_agent.crossmatch import check_gaia_neighbors
 
 pat, out = sys.argv[1], sys.argv[2]
-res = {}
+try:
+    res = json.load(open(out))      # resume: keep what an earlier pass already checked
+except (OSError, ValueError):
+    res = {}
 for f in sorted(glob.glob(str(default_home() / "runs" / f"*{pat}*" / "candidates" / "*.json"))):
-    c = json.load(open(f))
+    if not (Path(f).parent.parent / "summary.json").exists():
+        continue                    # run still going (or died): its files may be half-written
+    try:
+        c = json.load(open(f))
+    except (OSError, ValueError):
+        print(f"skipped unreadable {f}", flush=True)
+        continue
     if c.get("classification") != "new_candidate":
         continue
     g = (c.get("crossmatch") or {}).get("catalogs", {}).get("gaia_neighbors", {})
@@ -26,6 +36,8 @@ for f in sorted(glob.glob(str(default_home() / "runs" / f"*{pat}*" / "candidates
     s, sig = c["star"], c["signal"]
     depth = (sig.get("depth") or (sig.get("depth_ppm") or 0) * 1e-6)
     key = f"{c['target']} {c['signal_id']}"
+    if res.get(key, {}).get("status") == "checked":
+        continue
     for k in range(3):
         try:
             r = check_gaia_neighbors(s["ra"], s["dec"], depth)
@@ -37,5 +49,6 @@ for f in sorted(glob.glob(str(default_home() / "runs" / f"*{pat}*" / "candidates
     res[key] = r
     print(f"{key}: {r.get('status')}, possible blend sources {r.get('n_possible_blend_sources')}, "
           f"flux from neighbours {r.get('flux_fraction_from_neighbors')}", flush=True)
+    json.dump(res, open(out, "w"), indent=1, default=str)
 json.dump(res, open(out, "w"), indent=1, default=str)
 print("wrote", out)

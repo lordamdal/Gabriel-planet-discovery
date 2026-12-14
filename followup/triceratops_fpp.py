@@ -54,15 +54,23 @@ def local_search_tesscut(target, sector):
 _orig_search = lightkurve.search_tesscut
 tr.lightkurve.search_tesscut = local_search_tesscut
 
+# Pixel positions and aperture flux ratios barely change between sectors, and every sector
+# costs a 12-34 MB cutout download. Use at most MAX_AP_SECTORS (env, default 4) sectors, spread
+# over the data, for the field model; the light curve itself uses every sector.
+max_ap = int(os.environ.get("MAX_AP_SECTORS", "4"))
+idx = np.unique(np.linspace(0, len(meta["sectors"]) - 1, min(max_ap, len(meta["sectors"]))).round().astype(int))
+ap_sectors = [meta["sectors"][i] for i in idx]
+ap_pixels = [meta["apertures"][i] for i in idx]
+print(f"field model from sectors {ap_sectors} (of {len(meta['sectors'])})", flush=True)
 t0 = time.time()
-target = tr.target(ID=meta["tic"], sectors=np.array(meta["sectors"]), search_radius=10)
+target = tr.target(ID=meta["tic"], sectors=np.array(ap_sectors), search_radius=10)
 stars = target.stars
 near = stars[stars["sep (arcsec)"] < 60] if "sep (arcsec)" in stars else stars.head(10)
 print(near[[c for c in ("ID", "Tmag", "ra", "dec", "sep (arcsec)", "PA (deg)") if c in near]].to_string(), flush=True)
 
 # sanity check: the target sits inside (or next to) each sector's aperture
-aps = [np.array(a) for a in meta["apertures"]]
-for sec, ap, pc in zip(meta["sectors"], aps, target.pix_coords):
+aps = [np.array(a) for a in ap_pixels]
+for sec, ap, pc in zip(ap_sectors, aps, target.pix_coords):
     dist = np.min(np.hypot(ap[:, 0] - pc[0, 0], ap[:, 1] - pc[0, 1]))
     if dist > 1.0:
         sys.exit(f"sector {sec}: target at {pc[0]} is {dist:.1f} px from the aperture; frames disagree, stop.")
@@ -89,7 +97,7 @@ for tab in tables:
 top = sorted(((k, float(np.mean(v))) for k, v in scen.items()), key=lambda x: -x[1])[:10]
 res = {"input": str(prep), "triceratops": "1.1.0", "n_runs": n_runs, "n_draws": n_draws,
        "contrast_curve": None, "period": meta["period"], "depth_central": meta["depth_central"],
-       "sectors": meta["sectors"], "bin_min": meta["bin_min"], "flux_err": meta["flux_err"],
+       "sectors": meta["sectors"], "field_model_sectors": ap_sectors, "bin_min": meta["bin_min"], "flux_err": meta["flux_err"],
        "FPP": fpp, "NFPP": nfpp, "FPP_mean": float(np.mean(fpp)), "FPP_std": float(np.std(fpp)),
        "NFPP_mean": float(np.mean(nfpp)), "NFPP_std": float(np.std(nfpp)),
        "top_scenarios": [{"scenario": k.split("|")[0], "ID": k.split("|")[1], "prob": p} for k, p in top],
