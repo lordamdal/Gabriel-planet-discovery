@@ -93,14 +93,20 @@ then `sbatch --array=0-49 slurm/hunt_array.sbatch targets/my_targets.txt` and `s
 planet-agent scout sectors            # new TESS sectors for every new_candidate in your runs,
                                       # folded alone at the predicted transit times
 planet-agent scout targets --kind 2min --n 300 --out targets/next.txt   # stars never searched
-planet-agent web                      # results, data sources and the latest scout report
+planet-agent web                      # results, follow-up checks, data sources, latest scout report
 ```
 
 `scout sectors` lists released full-frame-image sectors (MAST TESSCut) that a run did not use,
 makes light curves for them (official products where they exist, otherwise aperture photometry
 on TESSCut cutouts) and checks whether the dip appears at the predicted times in that new data
 alone. A dip there is a consistency check, not a confirmation. `scout targets` only writes a
-list; submitting the search is left to you. The agent has the same abilities as tools
+list; submitting the search is left to you.
+
+The dashboard's **Follow-up** tab shows signals checked by hand after the search: one JSON per
+target in `$PLANET_AGENT_HOME/followup/` (figures in `followup/img/`), each test with its
+question, verdict (passed, failed, weak support, inconclusive), result and the log or file it
+came from. These records are not written by the pipeline, and passing them keeps a signal a
+candidate; it does not make it a planet. The agent has the same abilities as tools
 (`list_candidates`, `list_new_sectors`, `check_new_data`, `propose_targets`), so
 `planet-agent agent "Check our candidates for new TESS data and propose 300 new stars"` works
 too (uses the API).

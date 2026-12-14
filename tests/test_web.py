@@ -3,8 +3,11 @@
 import gzip
 import json
 import threading
+import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
+
+import pytest
 
 from planet_agent import web
 
@@ -130,3 +133,32 @@ def test_data_sources_and_scout_section(tmp_path):
     assert data["scout"]["results"][0]["new_sectors"] == [90]
     assert "timing_scan_depth" not in data["scout"]["results"][0]["check"]
     assert web._sector_ranges([1, 2, 3, 5, 27, 28]) == "1-3, 5, 27-28"
+
+
+def test_followup_records_images_and_export(tmp_path):
+    _fake_run(tmp_path / "runs")
+    fu = tmp_path / "followup"
+    (fu / "img").mkdir(parents=True)
+    (fu / "img" / "a.png").write_bytes(b"\x89PNG fake")
+    (fu / "TIC2.json").write_text(json.dumps({"target": "TIC 2", "status": "dropped", "tests": []}))
+    (fu / "TIC1.json").write_text(json.dumps({"target": "TIC 1", "status": "candidate", "tests": [
+        {"name": "hold-out", "verdict": "pass", "image": "a.png", "scan": {"hours": [0], "ppm": [5]}}]}))
+    (fu / "broken.json").write_text("{")
+    (tmp_path / "secret.txt").write_text("no")
+    data = web.RunCache(tmp_path / "runs").data()
+    assert [r["target"] for r in data["followup"]] == ["TIC 1", "TIC 2"]  # candidates first
+
+    handler = type("H", (web._Handler,), {"runs_dir": tmp_path / "runs"})
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        assert urllib.request.urlopen(base + "/followup/a.png").read() == b"\x89PNG fake"
+        for bad in ("/followup/../TIC1.json", "/followup/%2e%2e/%2e%2e/secret.txt", "/followup/nope.png"):
+            with pytest.raises(urllib.error.HTTPError):
+                urllib.request.urlopen(base + bad)
+    finally:
+        srv.shutdown()
+
+    html = web.export(tmp_path / "runs", tmp_path / "out.html").read_text()
+    assert "data:image/png;base64," in html and '"followup"' in html

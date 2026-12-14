@@ -165,6 +165,32 @@ dialog::backdrop{background:rgba(29,27,26,.45);backdrop-filter:grayscale(1)}
 .tabpanel{display:none;animation:fadeIn .15s ease}
 .tabpanel.on:not([hidden]){display:block}
 @keyframes fadeIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+/* ---------- follow-up */
+.fu{border:var(--b);box-shadow:var(--sh);background:var(--card);margin-bottom:26px}
+.fu-head{background:var(--c);border-bottom:var(--b);padding:14px 18px;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:baseline;justify-content:space-between}
+.fu-head h3{font:400 clamp(24px,3.6vw,40px)/1 var(--display);margin:0;text-transform:uppercase}
+.fu-head p{margin:4px 0 0;font-weight:700;max-width:640px}
+.fu-body{padding:16px 18px;display:grid;gap:16px}
+.score{display:flex;flex-wrap:wrap;gap:8px}
+.score .tag{font-size:12px;padding:2px 9px}
+.tests{display:grid;gap:12px}
+.test{border:var(--b);background:var(--paper);display:grid;grid-template-columns:minmax(0,1.25fr) minmax(240px,1fr);gap:0}
+.test.key{box-shadow:6px 6px 0 var(--teal);border-width:4px}
+.test .tx{padding:12px 14px}
+.test .viz{border-left:var(--b);padding:10px;background:#fff;display:flex;align-items:center;justify-content:center;min-height:120px}
+.test .viz.empty{background:repeating-linear-gradient(135deg,transparent 0 8px,rgba(29,27,26,.06) 8px 10px)}
+.test h4{font:400 16px/1.15 var(--display);text-transform:uppercase;margin:6px 0 4px}
+.test .q{font-size:12px;opacity:.8;margin:0 0 8px}
+.test .res{font-weight:700;margin:0 0 6px}
+.test .why{font-size:12.5px;margin:0 0 6px}
+.test .src{font-size:11px;opacity:.65;word-break:break-word}
+.test .viz img{max-width:100%;max-height:260px;mix-blend-mode:multiply;cursor:zoom-in}
+.test .viz svg{width:100%;height:auto;max-width:420px}
+@media (max-width:760px){.test{grid-template-columns:1fr}.test .viz{border-left:0;border-top:var(--b)}}
+.prereg code{word-break:break-all;font-size:11.5px}
+.fu.mini .fu-head h3{font-size:22px}
+.fu details>summary{cursor:pointer;padding:10px 18px;font:400 13px var(--display);text-transform:uppercase;list-style:none}
+.fu details>summary::before{content:"▸ "} .fu details[open]>summary::before{content:"▾ "}
 footer{font-size:12px;opacity:.75;margin-top:40px;border-top:var(--b);padding-top:12px}
 </style>
 </head>
@@ -186,6 +212,7 @@ footer{font-size:12px;opacity:.75;margin-top:40px;border-top:var(--b);padding-to
 
   <nav class="tabnav" id="tabnav">
     <button class="tab on" data-tab="chart" style="--c:var(--blue)">Chart</button>
+    <button class="tab" data-tab="followup" id="fu-tab" style="--c:var(--teal);display:none">Follow-up <span class="badge" id="fu-badge" style="--c:var(--teal)">0</span></button>
     <button class="tab" data-tab="signals" style="--c:var(--pink)">Signals <span class="badge" id="sig-badge" style="--c:var(--pink)">0</span></button>
     <button class="tab" data-tab="runs" style="--c:var(--yellow)">Runs</button>
     <button class="tab" data-tab="scout" id="scout-tab" style="--c:var(--orange);display:none">New data</button>
@@ -199,6 +226,12 @@ footer{font-size:12px;opacity:.75;margin-top:40px;border-top:var(--b);padding-to
       <div class="panel" id="scatter"></div>
       <div class="panel" id="bars"></div>
     </div>
+  </section>
+
+  <section class="tabpanel" data-tab="followup" id="fusec" hidden>
+    <h2 style="--c:var(--teal)">Follow-up checks</h2>
+    <p class="meta" style="margin:-6px 0 14px">Signals checked by hand after the search, with every test run on them and its result. Each result cites the log or file it came from. Passing these tests keeps a signal a <b>candidate</b>; it does not make it a planet.</p>
+    <div id="fu"></div>
   </section>
 
   <section class="tabpanel" data-tab="signals">
@@ -239,7 +272,7 @@ footer{font-size:12px;opacity:.75;margin-top:40px;border-top:var(--b);padding-to
     <div class="panel scroll"><table class="tbl" id="errs"></table></div>
   </section>
 
-  <footer>Built from <code>summary.json</code>, <code>manifest.json</code>, <code>events.jsonl</code> and <code>candidates/*.json</code> in each run directory. Every number here comes from those files.</footer>
+  <footer>Built from <code>summary.json</code>, <code>manifest.json</code>, <code>events.jsonl</code> and <code>candidates/*.json</code> in each run directory, plus the follow-up records in <code>followup/*.json</code> (each test names the log or file it came from). Every number here comes from those files.</footer>
 </div>
 
 <dialog id="dlg"></dialog>
@@ -337,7 +370,7 @@ function filtered(ignoreCls=false){
     (!q || [s.target, s.signal_id, s.run, cinfo(s.classification).l].join(" ").toLowerCase().includes(q)));
 }
 
-function render(){ renderTiles(); renderScatter(); renderBars(); renderChips(); renderTable(); renderRuns(); renderScout(); renderSources(); renderErrors(); renderBadges(); }
+function render(){ renderTiles(); renderScatter(); renderBars(); renderChips(); renderTable(); renderRuns(); renderScout(); renderFollowup(); renderSources(); renderErrors(); renderBadges(); }
 function renderBadges(){
   const sigs = filtered();
   $("#sig-badge").textContent = sigs.length;
@@ -346,6 +379,9 @@ function renderBadges(){
   const errTab = $("#err-tab"), errBadge = $("#err-badge");
   errTab.style.display = errs ? "" : "none";
   errBadge.textContent = errs;
+  const nOpen = (DATA.followup||[]).filter(r => r.status === "candidate").length;
+  $("#fu-tab").style.display = (DATA.followup||[]).length ? "" : "none";
+  $("#fu-badge").textContent = nOpen;
   const sc = DATA.scout;
   $("#scout-tab").style.display = (sc && (sc.results||[]).length) ? "" : "none";
 }
@@ -565,6 +601,100 @@ function renderSources(){
       <td class="num">${c.checked.toLocaleString()}</td><td class="num ${c.unavailable?"fail":""}">${c.unavailable.toLocaleString()}</td>
       <td class="meta">${esc((c.last||"–").replace("T"," ").slice(0,19))}</td></tr>`).join("")
       : `<tr><td colspan="4">No catalogue look-ups recorded for this selection.</td></tr>`) + "</tbody>";
+}
+
+/* ---------- follow-up (hand checks after the search) */
+const FU_STATUS = {
+  candidate:          {l:"Candidate · still open", c:"teal"},
+  signal_of_interest: {l:"Signal of interest", c:"yellow"},
+  dropped:            {l:"Dropped", c:"gray"},
+  false_positive:     {l:"False positive", c:"red"},
+};
+const VERDICT = {
+  pass:         {l:"Passed", c:"teal", dk:false},
+  fail:         {l:"Failed", c:"red", dk:true},
+  weak:         {l:"Weak support", c:"yellow", dk:false},
+  inconclusive: {l:"Inconclusive", c:"gray", dk:false},
+};
+const vtag = v => { const k = VERDICT[v] || {l:v, c:"gray"}; return `<span class="tag ${k.dk?"dk":""}" style="--c:var(--${k.c})">${esc(k.l)}</span>`; };
+
+function svgScan(sc){
+  const W=400, H=150, L=34, R=8, T=10, B=26, h=sc.hours, v=sc.ppm;
+  const xmin=Math.min(...h), xmax=Math.max(...h), vmin=Math.min(0,...v), vmax=Math.max(...v,1);
+  const X = x => L + (x-xmin)/(xmax-xmin||1)*(W-L-R), Y = y => T + (vmax-y)/(vmax-vmin||1)*(H-T-B);
+  const bw = Math.max(4, (W-L-R)/h.length*0.7);
+  const near = h.reduce((b,x,i) => Math.abs(x) < Math.abs(h[b]) ? i : b, 0);
+  const bars = h.map((x,i) => { const y0=Y(0), y1=Y(v[i]);
+    return `<rect x="${X(x)-bw/2}" y="${Math.min(y0,y1)}" width="${bw}" height="${Math.abs(y1-y0)||1}" fill="${i===near?"var(--pink)":"var(--blue)"}" stroke="var(--ink)" stroke-width="1.5"><title>${x>0?"+":""}${x} h: ${v[i]} ppm</title></rect>`; }).join("");
+  const ticks = [xmin, 0, xmax].map((x,i) => `<text x="${X(x)}" y="${H-8}" text-anchor="${["start","middle","end"][i]}" font-size="11">${x>0?"+":""}${(+x).toFixed(1)} h</text>`).join("");
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Dip depth against time offset from the predicted transit">
+    <line x1="${X(0)}" x2="${X(0)}" y1="${T-4}" y2="${H-B}" stroke="var(--ink)" stroke-dasharray="4 3" stroke-width="1.5"/>
+    <line x1="${L}" x2="${W-R}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--ink)" stroke-width="2"/>
+    ${bars}${ticks}
+    <text x="${L-4}" y="${Y(vmax)+4}" text-anchor="end" font-size="10">${vmax}</text>
+    <text x="${L-4}" y="${Y(0)+4}" text-anchor="end" font-size="10">0</text>
+    <text x="${X(0)+4}" y="${T+4}" font-size="10" font-weight="700">predicted</text>
+    <text x="${W-R}" y="${T+4}" text-anchor="end" font-size="10">depth, ppm</text></svg>`;
+}
+function svgBars(bars){
+  const isSig = bars[0].sigma != null, vals = bars.map(b => isSig ? b.sigma : b.ppm);
+  const W=400, rowH=22, L=104, R=bars.some(b => b.err) ? 92 : 56, H=bars.length*rowH+18;
+  const lo = Math.min(0,...vals), hi = Math.max(...vals.map((x,i) => x + (bars[i].err||0)), isSig?2:1);
+  const X = x => L + (x-lo)/(hi-lo||1)*(W-L-R);
+  const rows = bars.map((b,i) => { const val = vals[i], y = 6+i*rowH, x0 = X(0), x1 = X(val);
+    const col = isSig ? (i===0?"var(--pink)":"var(--gray)") : "var(--teal)";
+    const err = b.err ? `<line x1="${X(val-b.err)}" x2="${X(val+b.err)}" y1="${y+8}" y2="${y+8}" stroke="var(--ink)" stroke-width="2"/>` : "";
+    return `<text x="${L-6}" y="${y+12}" text-anchor="end" font-size="11">${esc(b.label)}</text>
+      <rect x="${Math.min(x0,x1)}" y="${y+2}" width="${Math.abs(x1-x0)||1}" height="13" fill="${col}" stroke="var(--ink)" stroke-width="1.5"/>${err}
+      <text x="${W-R+6}" y="${y+12}" font-size="11" font-weight="700">${isSig?val.toFixed(2)+"σ":val+(b.err?" ± "+b.err:"")}</text>`; }).join("");
+  return `<svg viewBox="0 0 ${W} ${H}" role="img"><line x1="${X(0)}" x2="${X(0)}" y1="2" y2="${H-10}" stroke="var(--ink)" stroke-width="2"/>${rows}
+    <text x="${W-R}" y="${H-1}" text-anchor="end" font-size="10">${isSig?"PSF amplitude vs random phases (σ)":"depth, ppm"}</text></svg>`;
+}
+function testViz(t){
+  if (t.scan) return svgScan(t.scan);
+  if (t.bars && t.bars.length) return svgBars(t.bars);
+  const src = t.image_data || (t.image ? "/followup/" + encodeURIComponent(t.image) : "");
+  if (src) return `<a href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="${esc(t.name)}" loading="lazy"></a>`;
+  return "";
+}
+function testHTML(t){
+  const viz = testViz(t);
+  const img2 = (t.image && (t.scan || t.bars)) ? `<a class="src" href="${t.image_data || "/followup/"+encodeURIComponent(t.image)}" target="_blank" rel="noopener">open figure ↗</a>` : "";
+  return `<div class="test ${t.key?"key":""}"><div class="tx">${vtag(t.verdict)}${t.key?` <span class="tag" style="--c:var(--yellow)">Key test</span>`:""}
+    <h4>${esc(t.name)}</h4><p class="q">${esc(t.question||"")}</p><p class="res">${esc(t.result||"")}</p>
+    ${t.explanation?`<p class="why">${esc(t.explanation)}</p>`:""}<div class="src">Source: ${esc(t.source||"–")} ${img2}</div></div>
+    <div class="viz ${viz?"":"empty"}">${viz}</div></div>`;
+}
+function renderFollowup(){
+  const F = DATA.followup || [];
+  $("#fusec").hidden = !F.length;
+  if (!F.length) return;
+  const card = r => {
+    const st = FU_STATUS[r.status] || {l:r.status, c:"gray"}, e = r.ephemeris || {}, tests = r.tests || [];
+    const counts = {}; tests.forEach(t => counts[t.verdict] = (counts[t.verdict]||0) + 1);
+    const kv = [["Period (d)", e.period_d], ["T0 (BTJD)", e.t0_btjd], ["Duration (h)", e.duration_h], ["Depth (ppm)", e.depth_ppm], ["Radius (R⊕)", e.radius_earth_at_detection]]
+      .filter(x => x[1] != null).map(([k,v]) => `<div><b>${k}</b><span>${esc(v)}</span></div>`).join("");
+    const pr = r.preregistration;
+    const body = `<div class="fu-body">
+      <div class="score">${Object.keys(VERDICT).filter(v => counts[v]).map(v => `${vtag(v)}<b style="margin-right:8px">× ${counts[v]}</b>`).join("")}</div>
+      ${kv?`<div class="kv">${kv}</div>`:""}${e.note?`<p class="meta" style="margin:-6px 0 0">${esc(e.note)}</p>`:""}
+      <div class="meta">${esc([r.star, r.pipeline_classification && "pipeline: " + r.pipeline_classification, r.run].filter(Boolean).join(" · "))}</div>
+      <div class="tests">${tests.map(testHTML).join("")}</div>
+      ${pr?`<div class="box prereg"><h4>Next test: frozen predictions</h4>
+        <p style="margin:0 0 6px">${esc(pr.n_transits)} transit times from ${esc(pr.first_utc)} to ${esc(pr.last_utc)} UTC (timing σ ${esc(pr.sigma_hours.join("–"))} h), written ${esc(String(pr.made_utc).replace("T"," ").replace("Z"," UTC"))}, before any of that data existed.</p>
+        <p style="margin:0 0 6px" class="meta">${esc(pr.rule)}</p>
+        <div class="meta">SHA-256 <code>${esc(pr.sha256)}</code> · committed in ${esc(pr.committed_in||"")}</div></div>`:""}
+      ${(r.open||[]).length?`<div class="box"><h4>Still needed</h4><ul>${r.open.map(o => `<li>${esc(o)}</li>`).join("")}</ul></div>`:""}
+    </div>`;
+    const head = `<div class="fu-head" style="--c:color-mix(in srgb, var(--${st.c}) 65%, var(--card))"><div><h3>${esc(r.target)}</h3><p>${esc(r.headline||"")}</p></div>
+      <span class="tag" style="--c:var(--card);font-size:13px">${esc(st.l)}</span></div>`;
+    return r.status === "candidate"
+      ? `<article class="fu">${head}${body}</article>`
+      : `<article class="fu mini">${head}<details><summary>Show ${tests.length} test${tests.length===1?"":"s"}</summary>${body}</details></article>`;
+  };
+  const open = F.filter(r => r.status === "candidate"), rest = F.filter(r => r.status !== "candidate");
+  $("#fu").innerHTML = (open.length ? open.map(card).join("") : `<p class="meta">No candidate is open.</p>`)
+    + (rest.length ? `<h3 class="ph" style="margin:30px 0 12px">Also followed up</h3>` + rest.map(card).join("") : "");
 }
 
 /* ---------- new data (planet-agent scout sectors) */

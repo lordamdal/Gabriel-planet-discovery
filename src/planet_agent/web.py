@@ -208,7 +208,8 @@ def load_all(runs_dir: Path, with_records: bool = True) -> dict:
             r = load_run(d, with_records)
             if r:
                 runs.append(r)
-    return {"runs_dir": str(runs_dir), "runs": runs, "scout": load_scout(runs_dir)}
+    return {"runs_dir": str(runs_dir), "runs": runs, "scout": load_scout(runs_dir),
+            "followup": load_followup(runs_dir)}
 
 
 def load_record(runs_dir: Path, run: str, target: str, signal_id: str) -> dict | None:
@@ -229,6 +230,24 @@ def load_scout(runs_dir: Path) -> dict | None:
         c = r.get("check") or {}
         c.pop("timing_scan_depth", None), c.pop("timing_scan_hours", None)
     return d
+
+
+STATUS_ORDER = {"candidate": 0, "signal_of_interest": 1, "dropped": 2, "false_positive": 3}
+
+
+def load_followup(runs_dir: Path) -> list[dict]:
+    """Follow-up records (one JSON per target) kept in <home>/followup next to the runs directory.
+
+    These describe checks run after the search (each test cites the output it came from).
+    """
+    d = Path(runs_dir).parent / "followup"
+    out = []
+    for p in sorted(d.glob("*.json")) if d.is_dir() else []:
+        r = _read_json(p)
+        if isinstance(r, dict) and r.get("target"):
+            out.append(r)
+    out.sort(key=lambda r: (STATUS_ORDER.get(r.get("status"), 9), r["target"]))
+    return out
 
 
 def _stamp(run_dir: Path) -> tuple:
@@ -268,7 +287,8 @@ class RunCache:
                     runs.append(hit[1])
             for gone in set(self._runs) - seen:
                 del self._runs[gone]
-            return {"runs_dir": str(self.runs_dir), "runs": runs, "scout": load_scout(self.runs_dir)}
+            return {"runs_dir": str(self.runs_dir), "runs": runs, "scout": load_scout(self.runs_dir),
+                    "followup": load_followup(self.runs_dir)}
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -309,6 +329,13 @@ class _Handler(BaseHTTPRequestHandler):
             if rec is None:
                 return self._send(404, b"null", "application/json")
             return self._send(200, json.dumps(rec, default=str).encode(), "application/json")
+        if path.startswith("/followup/"):
+            root = (self.runs_dir.parent / "followup" / "img").resolve()
+            target = (root / path[len("/followup/"):]).resolve()
+            if root not in target.parents or not target.is_file():
+                return self._send(404, b"not found", "text/plain")
+            ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+            return self._send(200, target.read_bytes(), ctype)
         if path.startswith("/file/"):
             root = self.runs_dir.resolve()
             target = (root / path[len("/file/"):]).resolve()
@@ -341,6 +368,13 @@ def export(runs_dir: Path, out: Path) -> Path:
                 if p.is_file():
                     mime = mimetypes.guess_type(p.name)[0] or "image/png"
                     s["plot_data"] = f"data:{mime};base64," + base64.b64encode(p.read_bytes()).decode()
+    img_dir = Path(runs_dir).parent / "followup" / "img"
+    for rec in data["followup"]:
+        for t in rec.get("tests", []):
+            p = img_dir / str(t.get("image") or "")
+            if t.get("image") and p.is_file() and p.parent == img_dir:
+                mime = mimetypes.guess_type(p.name)[0] or "image/png"
+                t["image_data"] = f"data:{mime};base64," + base64.b64encode(p.read_bytes()).decode()
     blob = json.dumps(data, default=str).replace("</", "<\\/")
     page = PAGE.read_text(encoding="utf-8").replace("/*__EMBEDDED_DATA__*/null", blob)
     out = Path(out)
