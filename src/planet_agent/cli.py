@@ -54,7 +54,8 @@ def _cfg(a) -> SearchConfig:
                          ("seed", "seed"), ("max_period", "max_period_days"),
                          ("min_period", "min_period_days"), ("max_signals", "max_signals"),
                          ("min_sde", "min_sde"), ("window", "detrend_window_days"),
-                         ("author", "author"), ("exptime", "exptime")):
+                         ("author", "author"), ("exptime", "exptime"),
+                         ("keep_artifacts", "keep_artifacts")):
         v = getattr(a, k_cli, None)
         if v is not None and v is not False:   # not `in (None, False)`: 0 == False would drop --exptime 0
             kw[k_cfg] = v
@@ -396,6 +397,9 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--window", type=float, help="detrending window in days (default 0.75)")
             sp.add_argument("--author", help="SPOC (default), QLP, TESS-SPOC, Kepler")
             sp.add_argument("--exptime", type=int, help="cadence in seconds (default 120)")
+            sp.add_argument("--keep-artifacts", choices=["all", "flagged"],
+                            help="'flagged': delete periodograms and plots of plain false alarms "
+                                 "after classification to save disk (default all)")
 
     def targets(sp):
         sp.add_argument("targets", nargs="*", help="e.g. 'TIC 261136679' or 261136679")

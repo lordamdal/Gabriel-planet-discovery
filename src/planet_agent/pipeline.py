@@ -6,6 +6,8 @@ classify -> report, using exactly the same tools the agent gets.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from typing import Callable
 
 from .config import SearchConfig
@@ -64,6 +66,23 @@ def summarize_signal(ws: Workspace, target: str, sid: str, classification: str) 
     }
 
 
+def _periodogram(ws: Workspace, target: str, sid: str) -> Path:
+    # same name search.search_signals uses when it saves the spectrum
+    return ws.log.artifacts / f"periodogram_{target.replace(' ', '')}_{sid}.npz"
+
+
+def _prune(ws: Workspace, target: str, sid: str, files: list) -> None:
+    """Delete a signal's periodogram/plot files (keep_artifacts='flagged'); the deletion is logged."""
+    gone = []
+    for f in files:
+        if f and Path(f).is_file():
+            Path(f).unlink()
+            gone.append(Path(f).name)
+    if gone:
+        ws.log.event("artifacts_pruned", target=target, signal_id=sid, files=gone,
+                     reason="keep_artifacts=flagged: plain false alarm or sub-threshold signal")
+
+
 def hunt_target(ws: Workspace, target: str, crossmatch: bool = True, plots: bool = True) -> dict:
     name = canonical_target(target)
     out = {"target": name, "signals_reported": [], "signals_below_threshold": [], "signals_duplicate": []}
@@ -102,6 +121,12 @@ def hunt_target(ws: Workspace, target: str, crossmatch: bool = True, plots: bool
                                              "summary": "Rule-based classification was refused: "
                                                         + rep["error"]})
         out["signals_reported"].append(summarize_signal(ws, name, sid, cls))
+        if ws.cfg.keep_artifacts == "flagged" and cls == "false_alarm":
+            _prune(ws, name, sid, [_periodogram(ws, name, sid), st.plots.get(sid)])
+            out["signals_reported"][-1]["plot"] = None
+    if ws.cfg.keep_artifacts == "flagged":
+        for s in out["signals_below_threshold"] + out["signals_duplicate"]:
+            _prune(ws, name, s["id"], [_periodogram(ws, name, s["id"])])
     out["status"] = "searched" if out["signals_reported"] else "no_significant_signal"
     if not out["signals_reported"]:
         out["note"] = (f"No signal above SDE {ws.cfg.min_sde}. Strongest: "

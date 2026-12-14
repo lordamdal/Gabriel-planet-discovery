@@ -29,3 +29,32 @@ def test_score_counts():
                {"target": "B", "signals_reported": [{"period": 3.0, "classification": "false_alarm"}]}]
     s = score(results, labels)
     assert s["planet_recall"] == 1.0 and s["false_positive_rejection"] == 1.0
+
+
+def test_keep_artifacts_flagged_prunes_only_false_alarms(cfg, planet_lc):
+    import dataclasses
+    import json
+    from pathlib import Path
+
+    from planet_agent.synthetic import make_lightcurve
+
+    noise = make_lightcurve("SYN-N", n_sectors=1, cadence_min=10, noise_ppm=500, planets=[], seed=11)
+    cfg = dataclasses.replace(cfg, keep_artifacts="flagged", min_sde=0.0)   # make noise peaks reportable
+    out = run_hunt(["SYN-P", "SYN-N"], cfg, synthetic={"SYN-P": copy.deepcopy(planet_lc), "SYN-N": noise},
+                   plots=True)
+    run = Path(out["run_dir"])
+    sigs = [dict(s, target=r["target"]) for r in out["results"] for s in r["signals_reported"]]
+    kept = [s for s in sigs if s["classification"] != "false_alarm"]
+    pruned = [s for s in sigs if s["classification"] == "false_alarm"]
+    assert kept and pruned
+    for s in kept:
+        assert s["plot"] and Path(s["plot"]).is_file()
+    for s in pruned:
+        assert s["plot"] is None
+    left = {p.name for p in (run / "artifacts").glob("*")}
+    assert not any(f"_{s['signal_id']}." in n and s["target"].replace(" ", "") in n
+                   for s in pruned for n in left)
+    events = [json.loads(l) for l in (run / "events.jsonl").read_text().splitlines()]
+    assert any(e["kind"] == "artifacts_pruned" for e in events)
+    # classifications and candidate records stay
+    assert len(list((run / "candidates").glob("*.json"))) == len(sigs)

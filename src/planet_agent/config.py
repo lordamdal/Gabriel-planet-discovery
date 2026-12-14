@@ -30,6 +30,9 @@ class SearchConfig:
     durations_hours: tuple[float, ...] = (0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0)
     oversample: int = 5
     max_signals: int = 3
+    # 'all' keeps every periodogram and plot; 'flagged' deletes them for plain false alarms
+    # (and periodograms of below-threshold or duplicate signals) once classified, to save disk.
+    keep_artifacts: str = "all"
     # Detection and vetting thresholds
     min_sde: float = 9.0
     min_snr: float = 7.1
