@@ -146,6 +146,25 @@ dialog::backdrop{background:rgba(29,27,26,.45);backdrop-filter:grayscale(1)}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:18px}
 @media (max-width:760px){.two{grid-template-columns:1fr}}
 #tip{position:fixed;pointer-events:none;z-index:200;border:var(--b);background:var(--card);padding:6px 10px;font-size:12px;box-shadow:4px 4px 0 var(--ink);display:none;max-width:280px}
+/* ---------- pager */
+.pager{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding:10px 0 0;border-top:1.5px dashed rgba(29,27,26,.3)}
+.pager .meta{flex:1}
+.pager .btn{font-size:11px;padding:5px 16px}
+.pager .pages{display:flex;gap:4px;align-items:center}
+.pager .pg{border:var(--b);background:var(--card);width:32px;height:32px;font:700 13px/1 var(--mono);cursor:pointer;display:flex;align-items:center;justify-content:center}
+.pager .pg:hover{background:var(--yellow)}
+.pager .pg.on{background:var(--ink);color:var(--paper)}
+/* ---------- tab nav */
+.tabnav{position:sticky;top:0;z-index:50;background:var(--paper);border-bottom:var(--b);padding:0 0 0;margin:0 -22px 24px;display:flex;gap:0;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.tabnav::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(to bottom,rgba(0,0,0,.04),transparent);z-index:-1}
+.tab{padding:12px 20px 10px;font:400 13px/1 var(--display);text-transform:uppercase;letter-spacing:.06em;cursor:pointer;border:none;background:none;color:var(--ink);opacity:.55;white-space:nowrap;border-bottom:4px solid transparent;transition:opacity .1s,border-color .1s}
+.tab:hover{opacity:.85}
+.tab.on{opacity:1;border-bottom-color:var(--c,var(--pink));font-weight:700}
+.tab .badge{display:inline-block;background:var(--c,var(--pink));color:var(--ink);font:700 11px/1 var(--mono);padding:2px 6px;margin-left:6px;border:2px solid var(--ink);vertical-align:1px}
+.tab .badge.dk{color:#fff}
+.tabpanel{display:none;animation:fadeIn .15s ease}
+.tabpanel.on:not([hidden]){display:block}
+@keyframes fadeIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
 footer{font-size:12px;opacity:.75;margin-top:40px;border-top:var(--b);padding-top:12px}
 </style>
 </head>
@@ -165,7 +184,16 @@ footer{font-size:12px;opacity:.75;margin-top:40px;border-top:var(--b);padding-to
 
   <div class="tiles" id="tiles"></div>
 
-  <section>
+  <nav class="tabnav" id="tabnav">
+    <button class="tab on" data-tab="chart" style="--c:var(--blue)">Chart</button>
+    <button class="tab" data-tab="signals" style="--c:var(--pink)">Signals <span class="badge" id="sig-badge" style="--c:var(--pink)">0</span></button>
+    <button class="tab" data-tab="runs" style="--c:var(--yellow)">Runs</button>
+    <button class="tab" data-tab="scout" id="scout-tab" style="--c:var(--orange);display:none">New data</button>
+    <button class="tab" data-tab="data" style="--c:var(--teal)">Data</button>
+    <button class="tab" data-tab="errors" id="err-tab" style="--c:var(--red);display:none">Errors <span class="badge dk" id="err-badge" style="--c:var(--red)">0</span></button>
+  </nav>
+
+  <section class="tabpanel on" data-tab="chart">
     <h2 style="--c:var(--blue)">Period × depth</h2>
     <div class="grid2">
       <div class="panel" id="scatter"></div>
@@ -173,7 +201,7 @@ footer{font-size:12px;opacity:.75;margin-top:40px;border-top:var(--b);padding-to
     </div>
   </section>
 
-  <section>
+  <section class="tabpanel" data-tab="signals">
     <h2 style="--c:var(--pink)">Signals</h2>
     <div class="panel">
       <div class="filters">
@@ -186,18 +214,18 @@ footer{font-size:12px;opacity:.75;margin-top:40px;border-top:var(--b);padding-to
     </div>
   </section>
 
-  <section>
+  <section class="tabpanel" data-tab="runs">
     <h2 style="--c:var(--yellow)">Runs</h2>
     <div class="runs" id="runs"></div>
   </section>
 
-  <section id="scoutsec" hidden>
+  <section class="tabpanel" data-tab="scout" id="scoutsec" hidden>
     <h2 style="--c:var(--orange)">New data</h2>
     <p class="meta" id="scoutnote" style="margin:-6px 0 12px"></p>
     <div class="panel scroll"><table class="tbl" id="scout"></table></div>
   </section>
 
-  <section id="datasec">
+  <section class="tabpanel" data-tab="data" id="datasec">
     <h2 style="--c:var(--teal)">Data sources</h2>
     <p class="meta" id="datanote" style="margin:-6px 0 12px"></p>
     <div class="grid2">
@@ -206,7 +234,7 @@ footer{font-size:12px;opacity:.75;margin-top:40px;border-top:var(--b);padding-to
     </div>
   </section>
 
-  <section id="errsec" hidden>
+  <section class="tabpanel" data-tab="errors" id="errsec" hidden>
     <h2 style="--c:var(--red)">Targets with errors</h2>
     <div class="panel scroll"><table class="tbl" id="errs"></table></div>
   </section>
@@ -245,7 +273,48 @@ function fmt(x, nd=4){
 const tag = k => `<span class="tag ${cinfo(k).dk?"dk":""}" style="--c:${cvar(k)}">${esc(cinfo(k).l)}</span>`;
 
 let DATA = {runs:[]}, SIGS = [];
-const state = {cls:new Set(), q:"", run:"all", sort:"default", asc:false};
+const PAGE_SIZE = {signals: 50, runs: 24, errors: 25, scout: 30};
+const state = {cls:new Set(), q:"", run:"all", sort:"default", asc:false, tab:"chart",
+  page: {signals:1, runs:1, errors:1, scout:1}};
+
+function paginate(allRows, key){
+  const ps = PAGE_SIZE[key], pg = state.page[key], total = allRows.length, pages = Math.ceil(total / ps) || 1;
+  if (pg > pages) state.page[key] = pages;
+  const start = (state.page[key] - 1) * ps;
+  const visible = allRows.slice(start, start + ps);
+  return {visible, total, pages, current: state.page[key], start};
+}
+function pagerHTML(key, total, pages, current){
+  if (pages <= 1) return "";
+  const ps = PAGE_SIZE[key], shown = Math.min(current * ps, total);
+  const lo = (current - 1) * ps + 1;
+  let pgBtns = "";
+  const maxBtns = 7;
+  if (pages <= maxBtns){
+    for (let i = 1; i <= pages; i++) pgBtns += `<button class="pg ${i===current?"on":""}" data-pg="${i}">${i}</button>`;
+  } else {
+    const slots = new Set([1, 2, current-1, current, current+1, pages-1, pages].filter(i => i >= 1 && i <= pages));
+    const arr = [...slots].sort((a,b)=>a-b);
+    for (let j = 0; j < arr.length; j++){
+      if (j > 0 && arr[j] - arr[j-1] > 1) pgBtns += `<span class="meta" style="padding:0 2px">…</span>`;
+      pgBtns += `<button class="pg ${arr[j]===current?"on":""}" data-pg="${arr[j]}">${arr[j]}</button>`;
+    }
+  }
+  return `<div class="pager"><span class="meta">${lo}–${shown} of ${total.toLocaleString()}</span>
+    <div class="pages">${current > 1 ? `<button class="btn" data-pg="${current-1}">← Prev</button>` : ""}${pgBtns}${current < pages ? `<button class="btn" data-pg="${current+1}">Next →</button>` : ""}</div></div>`;
+}
+function bindPager(container, key, renderFn){
+  container.querySelectorAll("[data-pg]").forEach(b => b.onclick = () => { state.page[key] = +b.dataset.pg; renderFn(); });
+}
+
+/* ---------- tab switching */
+function switchTab(name){
+  state.tab = name;
+  document.querySelectorAll(".tabnav .tab").forEach(t => t.classList.toggle("on", t.dataset.tab === name));
+  document.querySelectorAll(".tabpanel").forEach(p => p.classList.toggle("on", p.dataset.tab === name));
+  window.scrollTo({top: document.querySelector(".tabnav").offsetTop - 8, behavior:"smooth"});
+}
+document.querySelectorAll(".tabnav .tab").forEach(t => t.onclick = () => switchTab(t.dataset.tab));
 
 async function load(){
   if (EMBED){ DATA = EMBED; $("#src").textContent = "Static snapshot · " + (DATA.runs_dir||""); }
@@ -268,7 +337,18 @@ function filtered(ignoreCls=false){
     (!q || [s.target, s.signal_id, s.run, cinfo(s.classification).l].join(" ").toLowerCase().includes(q)));
 }
 
-function render(){ renderTiles(); renderScatter(); renderBars(); renderChips(); renderTable(); renderRuns(); renderScout(); renderSources(); renderErrors(); }
+function render(){ renderTiles(); renderScatter(); renderBars(); renderChips(); renderTable(); renderRuns(); renderScout(); renderSources(); renderErrors(); renderBadges(); }
+function renderBadges(){
+  const sigs = filtered();
+  $("#sig-badge").textContent = sigs.length;
+  const runs = state.run === "all" ? DATA.runs : DATA.runs.filter(r => r.id === state.run);
+  const errs = runs.flatMap(r => r.targets.filter(t => t.status === "error")).length;
+  const errTab = $("#err-tab"), errBadge = $("#err-badge");
+  errTab.style.display = errs ? "" : "none";
+  errBadge.textContent = errs;
+  const sc = DATA.scout;
+  $("#scout-tab").style.display = (sc && (sc.results||[]).length) ? "" : "none";
+}
 
 /* ---------- tiles */
 function renderTiles(){
@@ -292,7 +372,7 @@ function renderTiles(){
     const k = el.dataset.cls, group = k === "known_planet_recovered" ? [k,"known_toi_or_ctoi_recovered"]
       : k === "astrophysical_false_positive" ? [k,"false_alarm"] : [k];
     state.cls = new Set(group); render();
-    document.querySelector("#tbl").scrollIntoView({behavior:"smooth", block:"center"});
+    switchTab("signals");
   });
 }
 
@@ -360,7 +440,7 @@ function renderBars(){
   document.querySelectorAll(".bar").forEach(b => b.onclick = () => toggleCls(b.dataset.k));
 }
 
-function toggleCls(k){ state.cls.has(k) ? state.cls.delete(k) : state.cls.add(k); render(); }
+function toggleCls(k){ state.cls.has(k) ? state.cls.delete(k) : state.cls.add(k); state.page.signals=1; render(); }
 
 function renderChips(){
   const present = new Set(filtered(true).map(s => s.classification));
@@ -368,8 +448,8 @@ function renderChips(){
     `<button class="chip ${state.cls.has(k)?"on":""} ${cinfo(k).dk?"dk":""}" style="--c:${cvar(k)}" data-k="${k}">${esc(cinfo(k).l)}</button>`).join("");
   document.querySelectorAll("#chips .chip").forEach(c => c.onclick = () => toggleCls(c.dataset.k));
 }
-$("#clear").onclick = () => { state.cls.clear(); state.q=""; $("#q").value=""; state.run="all"; $("#runsel").value="all"; render(); };
-$("#q").oninput = e => { state.q = e.target.value; renderScatter(); renderTable(); };
+$("#clear").onclick = () => { state.cls.clear(); state.q=""; $("#q").value=""; state.run="all"; $("#runsel").value="all"; Object.keys(state.page).forEach(k=>state.page[k]=1); render(); };
+$("#q").oninput = e => { state.q = e.target.value; state.page.signals=1; renderScatter(); renderTable(); };
 
 function buildRunSel(){
   $("#runsel").innerHTML = `<option value="all">All runs (${DATA.runs.length})</option>` +
@@ -377,7 +457,7 @@ function buildRunSel(){
   if (state.run !== "all" && !DATA.runs.some(r => r.id === state.run)) state.run = "all";
   $("#runsel").value = state.run;
 }
-$("#runsel").onchange = e => { state.run = e.target.value; render(); };
+$("#runsel").onchange = e => { state.run = e.target.value; Object.keys(state.page).forEach(k=>state.page[k]=1); render(); };
 
 /* ---------- table */
 const COLS = [
@@ -391,23 +471,32 @@ function renderTable(){
   else rows.sort((a,b) => { const A=a[state.sort], B=b[state.sort];
     const r = (typeof A === "number" || typeof B === "number") ? (A??-Infinity)-(B??-Infinity) : String(A??"").localeCompare(String(B??""));
     return state.asc ? r : -r; });
-  $("#tbl").innerHTML = `<thead><tr>${COLS.map(([k,l,n]) => `<th data-k="${k}" class="${n?"num":""} ${state.sort===k?"sorted"+(state.asc?" asc":""):""}">${l}</th>`).join("")}</tr></thead>
-  <tbody>${rows.length ? rows.map(s => `<tr class="r" data-k="${s._k}">
+  const {visible, total, pages, current} = paginate(rows, "signals");
+  const tblEl = $("#tbl");
+  tblEl.innerHTML = `<thead><tr>${COLS.map(([k,l,n]) => `<th data-k="${k}" class="${n?"num":""} ${state.sort===k?"sorted"+(state.asc?" asc":""):""}">${l}</th>`).join("")}</tr></thead>
+  <tbody>${visible.length ? visible.map(s => `<tr class="r" data-k="${s._k}">
     <td><b>${esc(s.target)}</b></td><td>${esc(s.signal_id)}</td>
     <td class="num">${fmt(s.period,7)}</td><td class="num">${fmt(s.depth_ppm)}</td>
     <td class="num">${fmt(s.radius_earth,3)}${s.star_assumed?"*":""}</td>
     <td class="num">${fmt(s.snr,3)}</td><td class="num">${fmt(s.sde,3)}</td>
     <td>${esc(s.known)}</td><td>${tag(s.classification)}</td><td class="meta">${esc(s.run)}</td></tr>`).join("")
     : `<tr><td colspan="${COLS.length}"><div class="empty">No signals match</div></td></tr>`}</tbody>`;
+  tblEl.insertAdjacentHTML("afterend", "");
+  const panel = tblEl.closest(".panel");
+  panel.querySelector(".pager")?.remove();
+  panel.insertAdjacentHTML("beforeend", pagerHTML("signals", total, pages, current));
+  bindPager(panel, "signals", renderTable);
   document.querySelectorAll("#tbl th").forEach(th => th.onclick = () => {
-    const k = th.dataset.k; if (state.sort === k) state.asc = !state.asc; else { state.sort = k; state.asc = false; } renderTable(); });
+    const k = th.dataset.k; if (state.sort === k) state.asc = !state.asc; else { state.sort = k; state.asc = false; } state.page.signals=1; renderTable(); });
   document.querySelectorAll("#tbl tr.r").forEach(tr => tr.onclick = () => openDetail(SIGS.find(s => s._k === tr.dataset.k)));
 }
 
 /* ---------- runs */
 function renderRuns(){
-  if (!DATA.runs.length){ $("#runs").innerHTML = `<div class="panel empty" style="grid-column:1/-1">No runs found in ${esc(DATA.runs_dir||"")}</div>`; return; }
-  $("#runs").innerHTML = DATA.runs.map(r => {
+  const runsEl = $("#runs");
+  if (!DATA.runs.length){ runsEl.innerHTML = `<div class="panel empty" style="grid-column:1/-1">No runs found in ${esc(DATA.runs_dir||"")}</div>`; return; }
+  const {visible, total, pages, current} = paginate(DATA.runs, "runs");
+  runsEl.innerHTML = visible.map(r => {
     const tot = Object.values(r.counts).reduce((a,b)=>a+b,0) || 1, m = r.manifest || {}, sr = m.search || {};
     const keys = Object.keys(r.counts).sort((a,b) => ORDER.indexOf(a)-ORDER.indexOf(b));
     const gpu = m.gpu ? (typeof m.gpu === "object" ? (m.gpu.name || m.gpu.device || JSON.stringify(m.gpu)) : m.gpu) : null;
@@ -425,9 +514,11 @@ function renderRuns(){
         ${m.host?`<dt>Host</dt><dd>${esc(m.host)}</dd>`:""}
         ${slurm?`<dt>Slurm</dt><dd>${esc(slurm)}</dd>`:""}
       </dl></div>`; }).join("");
+  runsEl.parentElement.querySelector(".pager")?.remove();
+  runsEl.insertAdjacentHTML("afterend", pagerHTML("runs", total, pages, current));
+  bindPager(runsEl.parentElement, "runs", renderRuns);
   document.querySelectorAll(".run").forEach(el => el.onclick = () => {
-    state.run = state.run === el.dataset.id ? "all" : el.dataset.id; $("#runsel").value = state.run; render();
-    window.scrollTo({top:0, behavior:"smooth"}); });
+    state.run = state.run === el.dataset.id ? "all" : el.dataset.id; $("#runsel").value = state.run; render(); });
 }
 
 /* ---------- data sources: only what the runs' event logs recorded */
@@ -486,12 +577,16 @@ const SCOUT = {
 };
 function renderScout(){
   const sc = DATA.scout;
-  $("#scoutsec").hidden = !(sc && (sc.results||[]).length);
-  if ($("#scoutsec").hidden) return;
+  const hasScout = !!(sc && (sc.results||[]).length);
+  $("#scoutsec").hidden = !hasScout;
+  if (!hasScout) return;
   $("#scoutnote").textContent = `planet-agent scout sectors · checked ${String(sc.checked_utc||"").replace("T"," ").replace("Z"," UTC")} · `
     + "only sectors never used to find each signal are folded at its predicted times. A dip there is a consistency check, not a confirmation.";
-  $("#scout").innerHTML = `<thead><tr><th>Target</th><th class="num">Period (d)</th><th>Released FFI sectors</th><th>New sectors</th><th>Result in new data</th><th class="num">Depth (ppm)</th><th class="num">Expected</th><th class="num">σ vs random</th><th class="num">Transits</th></tr></thead><tbody>` +
-    sc.results.map(r => { const c = r.check || {}, st = c.status || (r.new_sectors && r.new_sectors.length ? "not checked" : "no new sectors"), k = SCOUT[st] || {l:st, c:"gray"};
+  const allResults = sc.results;
+  const {visible, total, pages, current} = paginate(allResults, "scout");
+  const scoutTbl = $("#scout");
+  scoutTbl.innerHTML = `<thead><tr><th>Target</th><th class="num">Period (d)</th><th>Released FFI sectors</th><th>New sectors</th><th>Result in new data</th><th class="num">Depth (ppm)</th><th class="num">Expected</th><th class="num">σ vs random</th><th class="num">Transits</th></tr></thead><tbody>` +
+    visible.map(r => { const c = r.check || {}, st = c.status || (r.new_sectors && r.new_sectors.length ? "not checked" : "no new sectors"), k = SCOUT[st] || {l:st, c:"gray"};
       const prods = [...new Set((r.new_data||[]).filter(d => !d.error).map(d => d.author))];
       return `<tr><td><b>${esc(r.target)}</b><div class="meta">${esc(r.classification||"")} · ${esc(r.run||"")}</div></td>
         <td class="num">${fmt(r.period,7)}</td><td class="secs">${esc((r.ffi_sectors||[]).length)} sectors</td>
@@ -500,14 +595,24 @@ function renderScout(){
         <td class="num">${c.depth!=null?`${fmt(c.depth*1e6)} ± ${fmt(c.depth_err*1e6,2)}`:"–"}</td>
         <td class="num">${c.expected_depth!=null?fmt(c.expected_depth*1e6):"–"}</td>
         <td class="num">${fmt(c.z_vs_random_phases,3)}</td><td class="num">${fmt(c.n_transits)}</td></tr>`; }).join("") + "</tbody>";
+  const panel = scoutTbl.closest(".panel");
+  panel.querySelector(".pager")?.remove();
+  panel.insertAdjacentHTML("beforeend", pagerHTML("scout", total, pages, current));
+  bindPager(panel, "scout", renderScout);
 }
 
 function renderErrors(){
   const runs = state.run === "all" ? DATA.runs : DATA.runs.filter(r => r.id === state.run);
-  const errs = runs.flatMap(r => r.targets.filter(t => t.status === "error").map(t => ({...t, run:r.id})));
-  $("#errsec").hidden = !errs.length;
-  $("#errs").innerHTML = `<thead><tr><th>Target</th><th>Error</th><th>Run</th></tr></thead><tbody>` +
-    errs.map(t => `<tr><td><b>${esc(t.target)}</b></td><td>${esc(t.error)}</td><td class="meta">${esc(t.run)}</td></tr>`).join("") + "</tbody>";
+  const allErrs = runs.flatMap(r => r.targets.filter(t => t.status === "error").map(t => ({...t, run:r.id})));
+  $("#errsec").hidden = !allErrs.length;
+  const {visible, total, pages, current} = paginate(allErrs, "errors");
+  const errTbl = $("#errs");
+  errTbl.innerHTML = `<thead><tr><th>Target</th><th>Error</th><th>Run</th></tr></thead><tbody>` +
+    visible.map(t => `<tr><td><b>${esc(t.target)}</b></td><td>${esc(t.error)}</td><td class="meta">${esc(t.run)}</td></tr>`).join("") + "</tbody>";
+  const panel = errTbl.closest(".panel");
+  panel.querySelector(".pager")?.remove();
+  panel.insertAdjacentHTML("beforeend", pagerHTML("errors", total, pages, current));
+  bindPager(panel, "errors", renderErrors);
 }
 
 /* ---------- detail */
