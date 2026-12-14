@@ -158,7 +158,7 @@ re-checked afterwards, within 3'). It is a **candidate**, not a planet.
 | | |
 |---|---|
 | Star | M dwarf, Teff 3816 +- 157 K, R* 0.549 R_sun, M* 0.545 M_sun, Tmag 12.45, Gaia DR3 4669174056901226624 (RUWE 1.06) |
-| Data | TESS-SPOC FFI light curves, 28 sectors (1-13, 27-39, 65-69) |
+| Data | TESS-SPOC FFI light curves, 27 sectors (1, 3-11, 13, 27-39, 65, 68, 69) |
 | Signal | P 16.106874 d, T0 1332.3204 BTJD, duration 1.5 h, depth 854 ppm, SNR 8.3, SDE 21.4, 40 transits with data |
 | Implied radius | 1.75 R_earth (no dilution correction) |
 | Pipeline tests | odd/even 0.72 sigma, secondary at phase 0.5 -0.7 sigma, any phase 3.52 (limit 4.19), depth chi2 1.02, duration/density 0.47 |
