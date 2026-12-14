@@ -190,6 +190,36 @@ transits, a ground-based transit observation of an M dwarf at Tmag 12.4 needs ab
 millimagnitude precision.
 
 
+### TIC 32154846: new data (14 December 2026)
+
+The full-frame images cover the star in 44 sectors; the detection used TESS-SPOC light curves
+from 27. `planet-agent scout sectors` (new) made light curves for the other 17 from TESSCut
+cutouts (simple aperture photometry; sector 2 dropped, its aperture flux was near zero; 96 and
+98 unusable). Logs and scripts: devtools `deep/tic32154846_*.log`, Slurm jobs 322872-322935.
+
+| Test | Result |
+|---|---|
+| New sectors at the original ephemeris (P 16.106874 d) | no dip: -209 +- 160 ppm (26 transits); expected 854 |
+| Same photometry on sectors 27-39 (control; dip known there from TESS-SPOC) | 1304 +- 179 ppm exactly at the predicted time, 5.6 sigma vs random phases: the photometry and timing work |
+| New sectors split by time | 61-67: -512 +- 260 at prediction, 1067 ppm at +2.25 h; 87-98: -37 +- 189 at prediction, 1151 ppm at +2.5 h |
+| Search of all data, P within 1% (free P, T0) | best P 16.107802 d, SNR 11.1 (original data alone: 16.107073 d, SNR 9.0); at that ephemeris every time range shows the dip: 705 +- 121, 604 +- 115, 776 +- 152, 965 +- 155 ppm. Other periods reach SNR 8-9.5 in the noisier combined data, so the peak is not dominant. |
+| **Prediction test**: fit on sectors <= 69 only (P 16.107819 d), measure 87-98 at the predicted times, no refit | **1096 +- 158 ppm, 14 transits, 5.1 sigma vs random phases, 0 of 500 random phases as deep, peak 0.4 h from prediction (uncertainty +-2.2 h)** |
+| Per-pixel PSF amplitude at each possible source (42 sectors, 100 random phases) | largest at the target (1.85 sigma; 4% of random phases higher); all six Gaia neighbours within 50" at or below zero. Favours the target, weakly. |
+
+Reading: the signal survives. The detection period was about 0.0009 d (80 s) too short; the
+error grows with every orbit and reaches 2-3 h a few years later, which is why the dip was
+"missing" at the old ephemeris. Caveat on the prediction test: sectors 87-98 had already been
+looked at (the offset dip) before the test was designed, although the fit never used them.
+
+**Frozen predictions** for the next three years (68 transits from 2026-12-18, P 16.107802 d,
+T0 1332.2921 BTJD, timing sigma 2.6-3.5 h) were written before any of those data exist:
+`$PLANET_AGENT_HOME/preregistrations/TIC32154846_2026-12-14.json`, SHA-256
+`8009a091bdad12b0f89bafea7e7966c5f76dddf6cc963fec53623fc01feccb74`. Checking the first new TESS
+sectors at these times, without refitting, is the next real test.
+
+Still open: the five faint Gaia neighbours 25-37" away are not excluded (the pixel test only
+leans to the target); TRICERATOPS; high-resolution imaging; a person's check of ExoFOP.
+
 ## 8. What the process taught us (for the methods section)
 
 1. **Vetting against formal errors fails on real TESS data.** With hundreds of thousands of
@@ -215,7 +245,12 @@ millimagnitude precision.
    same star did not finish in ~2 h 15 min. The final campaign's four arrays (1,361 different
    stars, plus the USP pass over 200 of them) ran between 16:40 and 20:55 UTC on 13 December
    2026; the human time went into reviewing the survivors listed in section 7.
-7. **Survivor yield.** Of 2,762 signals in the final campaign (`s01-13v2`, `usp-a`, `s01-13b`,
+7. **Check new data against a refit, not only the old ephemeris.** The first check of
+   TIC 32154846 in new sectors said "expected dip not seen". The dip was there, 2-3 h late,
+   because the detection period was 80 s too short. A period fitted on older data and tested
+   on newer data it never saw (a prediction test) settled it. `scout` now reports
+   `dip_offset_from_prediction` in this situation instead of rejecting the signal.
+8. **Survivor yield.** Of 2,762 signals in the final campaign (`s01-13v2`, `usp-a`, `s01-13b`,
    `mdw-ffi`), 2 got `new_candidate`: one was a blend (TIC 55452503), the other (TIC 32154846)
    is still open after the checks above.
 

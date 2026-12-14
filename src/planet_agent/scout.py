@@ -240,6 +240,14 @@ def check_ephemeris(lc: LightCurveData, period: float, t0: float, duration: floa
         out["consistency_sigma"] = float((depth - expected_depth) / sd) if sd > 0 else None
         if not present and out["consistency_sigma"] is not None and out["consistency_sigma"] <= -3:
             out["status"] = "expected_dip_not_seen"
+    # A dip of the expected size near, but not at, the predicted time usually means the period or
+    # T0 is slightly off (errors grow with every orbit), not that the signal is gone.
+    peak = float(np.nanmax(scan))
+    peak_z = (peak - null.mean()) / null.std() if null.std() > 0 else 0.0
+    out["offset_dip_depth"], out["offset_dip_z"] = peak, float(peak_z)
+    if not present and abs(best) > duration / 2 and peak_z >= 3 and (
+            expected_depth is None or peak >= 0.5 * expected_depth):
+        out["status"] = "dip_offset_from_prediction"
         if present and out["consistency_sigma"] is not None and abs(out["consistency_sigma"]) >= 3:
             out["depth_differs"] = True
     out["note"] = {
@@ -249,6 +257,10 @@ def check_ephemeris(lc: LightCurveData, period: float, t0: float, duration: floa
         "expected_dip_not_seen": "The new data show no dip at the predicted times and rule out one as "
                                  "deep as found before (wrong ephemeris, or the signal was not real).",
         "inconclusive": "The new data neither show the dip clearly nor rule it out.",
+        "dip_offset_from_prediction": "No dip at the predicted times, but one of about the expected depth "
+                                      "appears offset from them (see best_offset_hours). The ephemeris is "
+                                      "probably slightly wrong: refit the period with all data and test the "
+                                      "refit on data it did not use before drawing a conclusion.",
     }[out["status"]] + (" The depth differs from the one found before by 3 sigma or more."
                         if out.get("depth_differs") else "")
     return to_jsonable(out)

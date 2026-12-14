@@ -32,6 +32,15 @@ def test_wrong_ephemeris_is_not_a_detection():
     assert r["status"] != "dip_at_predicted_time", r
 
 
+def test_slightly_wrong_ephemeris_is_flagged_not_rejected():
+    """A real dip 2.5 h after the prediction (drifted ephemeris) must not read as 'not seen'."""
+    lc = make_lightcurve("SYN-DRIFT", n_sectors=1, cadence_min=10, noise_ppm=600,
+                         planets=[{"period": P, "t0": T0, "duration": DUR, "depth": DEPTH}], seed=15)
+    r = scout.check_ephemeris(lc, P, T0 - 2.5 / 24, DUR, expected_depth=DEPTH, n_null=80)
+    assert r["status"] == "dip_offset_from_prediction", r
+    assert 2.0 <= r["best_offset_hours"] <= 3.0
+
+
 def test_candidates_and_searched_targets_from_runs(tmp_path):
     run = tmp_path / "runs" / "20261213T000000Z-x"
     (run / "candidates").mkdir(parents=True)
