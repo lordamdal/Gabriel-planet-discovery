@@ -80,17 +80,35 @@ def bls_binned(time, flux, flux_err, periods, durations, n_bins: int | None = No
 
     n = len(t)
     if chunk is None:
-        budget = 2.5e7 if xp is np else 4e8      # elements per chunk
+        if xp is np:
+            budget = 2.5e7                       # elements per chunk
+        else:
+            # Peak use is about 40 bytes per (period, point) element (phase, bin index and their
+            # temporaries). Size chunks from the memory actually free on this GPU, so long
+            # multi-sector light curves fit on 24 GB cards as well as 48 GB ones.
+            free, _ = xp.cuda.mem_get_info()
+            budget = min(4e8, 0.5 * free / 40)
         chunk = max(1, int(budget // max(n, n_bins * 4)))
     best_power = np.zeros(len(periods))
     best_depth = np.zeros(len(periods))
     best_dur = np.zeros(len(periods))
     best_t0 = np.zeros(len(periods))
 
-    for c0 in range(0, len(periods), chunk):
+    c0 = 0
+    while c0 < len(periods):
         P = periods[c0:c0 + chunk]
         m = len(P)
-        if xp is np:
+        if xp is not np:
+            try:
+                pw, dp, du, t0 = _chunk_gpu(xp, T, Y, Wt, P, n, n_bins, durations, W, tref, max_duty)
+            except xp.cuda.OutOfMemoryError:
+                if chunk == 1:
+                    raise
+                # Same periods, smaller pieces: the result does not depend on the chunk size.
+                chunk = max(1, chunk // 2)
+                xp.cuda.empty_cache()
+                continue
+        else:
             Pt = P[:, None]
             phase = np.mod(T[None, :] / Pt, 1.0)
             idx = np.minimum((phase * n_bins).astype(np.int64), n_bins - 1)
@@ -120,42 +138,48 @@ def bls_binned(time, flux, flux_err, periods, durations, n_bins: int | None = No
                 dp = np.where(better, -Sin[np.arange(m), jb] / Win[np.arange(m), jb], dp)
                 du = np.where(better, d, du)
                 t0 = np.where(better, tref + P * ((jb + kk / 2.0) / n_bins), t0)
-        else:
-            Pt = xp.as_tensor(P, dtype=xp.float64, device="cuda")[:, None]
-            phase = xp.remainder(T[None, :] / Pt, 1.0)
-            idx = xp.clamp((phase * n_bins).long(), max=n_bins - 1)
-            sw = xp.zeros((m, n_bins), dtype=xp.float64, device="cuda")
-            swy = xp.zeros((m, n_bins), dtype=xp.float64, device="cuda")
-            sw.scatter_add_(1, idx, Wt.expand(m, n))
-            swy.scatter_add_(1, idx, (Wt * Y).expand(m, n))
-            sw2 = xp.cat([sw, sw], 1)
-            swy2 = xp.cat([swy, swy], 1)
-            z = xp.zeros((m, 1), dtype=xp.float64, device="cuda")
-            cw = xp.cat([z, xp.cumsum(sw2, 1)], 1)
-            cwy = xp.cat([z, xp.cumsum(swy2, 1)], 1)
-            j = xp.arange(n_bins, device="cuda")[None, :]
-            ar = xp.arange(m, device="cuda")
-            pw = xp.zeros(m, dtype=xp.float64, device="cuda")
-            dp = xp.zeros_like(pw); du = xp.zeros_like(pw); t0 = xp.zeros_like(pw)
-            Pc = Pt[:, 0]
-            for d in durations:
-                k = xp.clamp(xp.round(d / Pc * n_bins).long(), min=1)[:, None]
-                Win = xp.gather(cw, 1, j + k) - cw[:, :n_bins]
-                Sin = xp.gather(cwy, 1, j + k) - cwy[:, :n_bins]
-                valid = (Win > 0) & (Win < W) & (Sin < 0) & (d <= max_duty * Pt)
-                power = xp.where(valid, Sin ** 2 / (Win * (1 - Win / W)).clamp(min=1e-300),
-                                 xp.zeros_like(Sin))
-                pb, jb = power.max(1)
-                better = pb > pw
-                kk = k[:, 0].double()
-                pw = xp.where(better, pb, pw)
-                dp = xp.where(better, -Sin[ar, jb] / Win[ar, jb], dp)
-                du = xp.where(better, xp.full_like(pw, float(d)), du)
-                t0 = xp.where(better, tref + Pc * ((jb.double() + kk / 2.0) / n_bins), t0)
         sl = slice(c0, c0 + m)
         best_power[sl] = to_np(pw)
         best_depth[sl] = to_np(dp)
         best_dur[sl] = to_np(du)
         best_t0[sl] = to_np(t0)
+        c0 += m
     return {"period": periods, "power": best_power, "depth": best_depth,
             "duration": best_dur, "t0": best_t0, "device": device, "n_bins": n_bins}
+
+
+def _chunk_gpu(xp, T, Y, Wt, P, n, n_bins, durations, W, tref, max_duty):
+    """Box search for one chunk of trial periods on the GPU (see bls_binned)."""
+    m = len(P)
+    Pt = xp.as_tensor(P, dtype=xp.float64, device="cuda")[:, None]
+    phase = xp.remainder(T[None, :] / Pt, 1.0)
+    idx = xp.clamp((phase * n_bins).long(), max=n_bins - 1)
+    sw = xp.zeros((m, n_bins), dtype=xp.float64, device="cuda")
+    swy = xp.zeros((m, n_bins), dtype=xp.float64, device="cuda")
+    sw.scatter_add_(1, idx, Wt.expand(m, n))
+    swy.scatter_add_(1, idx, (Wt * Y).expand(m, n))
+    sw2 = xp.cat([sw, sw], 1)
+    swy2 = xp.cat([swy, swy], 1)
+    z = xp.zeros((m, 1), dtype=xp.float64, device="cuda")
+    cw = xp.cat([z, xp.cumsum(sw2, 1)], 1)
+    cwy = xp.cat([z, xp.cumsum(swy2, 1)], 1)
+    j = xp.arange(n_bins, device="cuda")[None, :]
+    ar = xp.arange(m, device="cuda")
+    pw = xp.zeros(m, dtype=xp.float64, device="cuda")
+    dp = xp.zeros_like(pw); du = xp.zeros_like(pw); t0 = xp.zeros_like(pw)
+    Pc = Pt[:, 0]
+    for d in durations:
+        k = xp.clamp(xp.round(d / Pc * n_bins).long(), min=1)[:, None]
+        Win = xp.gather(cw, 1, j + k) - cw[:, :n_bins]
+        Sin = xp.gather(cwy, 1, j + k) - cwy[:, :n_bins]
+        valid = (Win > 0) & (Win < W) & (Sin < 0) & (d <= max_duty * Pt)
+        power = xp.where(valid, Sin ** 2 / (Win * (1 - Win / W)).clamp(min=1e-300),
+                         xp.zeros_like(Sin))
+        pb, jb = power.max(1)
+        better = pb > pw
+        kk = k[:, 0].double()
+        pw = xp.where(better, pb, pw)
+        dp = xp.where(better, -Sin[ar, jb] / Win[ar, jb], dp)
+        du = xp.where(better, xp.full_like(pw, float(d)), du)
+        t0 = xp.where(better, tref + Pc * ((jb.double() + kk / 2.0) / n_bins), t0)
+    return pw, dp, du, t0
