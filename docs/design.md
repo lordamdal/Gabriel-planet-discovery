@@ -8,9 +8,9 @@ longer new on its own: individual hunters have used Claude Code and Codex to fin
 ScienceClaw found that an LLM-agent pipeline only ties a strong fixed baseline on vetting
 (AUROC 0.955 vs 0.951). The contribution therefore has to be methodological:
 
-1. **An open, tool-restricted agent harness.** The agent sees data only through 13 typed tools
+1. **An open, tool-restricted agent harness.** The agent sees data only through 17 typed tools
    (fetch, detrend, search, fold, vet, cross-match, centroid, injection test, plot,
-   pre-register, report, status). The same tools are exposed to Claude Code over MCP and used
+   pre-register, report, status, and four for finding new data). The same tools are exposed to Claude Code over MCP and used
    by a fixed pipeline, so "agent vs pipeline" differs only in who decides.
 2. **A blind, controlled comparison.** `benchmark labelled` runs both on the same labelled
    list of known planets and known false positives (TOI dispositions CP/KP vs FP) with
@@ -35,7 +35,7 @@ ScienceClaw found that an LLM-agent pipeline only ties a strong fixed baseline o
             │   │                   │           │        │
             │ pipeline.py       agent.py   mcp_server.py │
             │   └───────┬───────────┴───────────┘        │
-            │       tools.py  (Workspace: 13 tools,      │
+            │       tools.py  (Workspace: 17 tools,      │
             │                 argument checks, gates,    │
             │                 every call → events.jsonl) │
             └───────┬──────────┬──────────┬───────────────┘

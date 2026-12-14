@@ -1,9 +1,10 @@
 # Working in this repo with Claude Code
 
 ## Using the tools as an agent
-`.mcp.json` starts `planet-agent mcp`, which gives you 13 tools (fetch_light_curve, detrend,
+`.mcp.json` starts `planet-agent mcp`, which gives you 17 tools (fetch_light_curve, detrend,
 search_transits, fold_at_period, vet_signal, crossmatch_signal, centroid_test, injection_test,
-plot_signal, preregister_transits, report_candidate, target_status, load_local_light_curve).
+plot_signal, preregister_transits, report_candidate, target_status, load_local_light_curve,
+and for finding new data: list_candidates, list_new_sectors, check_new_data, propose_targets).
 Every call is logged under `$PLANET_AGENT_HOME/runs/<time>-mcp-session/`.
 
 Rules when hunting:
