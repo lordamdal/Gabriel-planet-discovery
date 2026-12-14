@@ -636,9 +636,9 @@ function svgScan(sc){
     <text x="${X(0)+4}" y="${T+4}" font-size="10" font-weight="700">predicted</text>
     <text x="${W-R}" y="${T+4}" text-anchor="end" font-size="10">depth, ppm</text></svg>`;
 }
-function svgBars(bars){
-  const isSig = bars[0].sigma != null, vals = bars.map(b => isSig ? b.sigma : b.ppm);
-  const W=400, rowH=22, L=104, R=bars.some(b => b.err) ? 92 : 56, H=bars.length*rowH+18;
+function svgBars(bars, unit){
+  const isSig = bars[0].sigma != null, vals = bars.map(b => isSig ? b.sigma : (b.value ?? b.ppm)), pct = /%/.test(unit||"");
+  const W=400, rowH=22, L=pct ? 178 : 104, R=bars.some(b => b.err) ? 92 : 56, H=bars.length*rowH+18;
   const lo = Math.min(0,...vals), hi = Math.max(...vals.map((x,i) => x + (bars[i].err||0)), isSig?2:1);
   const X = x => L + (x-lo)/(hi-lo||1)*(W-L-R);
   const rows = bars.map((b,i) => { const val = vals[i], y = 6+i*rowH, x0 = X(0), x1 = X(val);
@@ -646,13 +646,13 @@ function svgBars(bars){
     const err = b.err ? `<line x1="${X(val-b.err)}" x2="${X(val+b.err)}" y1="${y+8}" y2="${y+8}" stroke="var(--ink)" stroke-width="2"/>` : "";
     return `<text x="${L-6}" y="${y+12}" text-anchor="end" font-size="11">${esc(b.label)}</text>
       <rect x="${Math.min(x0,x1)}" y="${y+2}" width="${Math.abs(x1-x0)||1}" height="13" fill="${col}" stroke="var(--ink)" stroke-width="1.5"/>${err}
-      <text x="${W-R+6}" y="${y+12}" font-size="11" font-weight="700">${isSig?val.toFixed(2)+"σ":val+(b.err?" ± "+b.err:"")}</text>`; }).join("");
+      <text x="${W-R+6}" y="${y+12}" font-size="11" font-weight="700">${isSig?val.toFixed(2)+"σ":val+(pct?"%":"")+(b.err?" ± "+b.err:"")}</text>`; }).join("");
   return `<svg viewBox="0 0 ${W} ${H}" role="img"><line x1="${X(0)}" x2="${X(0)}" y1="2" y2="${H-10}" stroke="var(--ink)" stroke-width="2"/>${rows}
-    <text x="${W-R}" y="${H-1}" text-anchor="end" font-size="10">${isSig?"PSF amplitude vs random phases (σ)":"depth, ppm"}</text></svg>`;
+    <text x="${W-R}" y="${H-1}" text-anchor="end" font-size="10">${isSig?"PSF amplitude vs random phases (σ)":esc(unit||"depth, ppm")}</text></svg>`;
 }
 function testViz(t){
   if (t.scan) return svgScan(t.scan);
-  if (t.bars && t.bars.length) return svgBars(t.bars);
+  if (t.bars && t.bars.length) return svgBars(t.bars, t.bars_unit);
   const src = t.image_data || (t.image ? "/followup/" + encodeURIComponent(t.image) : "");
   if (src) return `<a href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="${esc(t.name)}" loading="lazy"></a>`;
   return "";

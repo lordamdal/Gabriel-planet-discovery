@@ -1,0 +1,104 @@
+"""Statistical validation with TRICERATOPS (Giacalone et al. 2021). Run in its own environment:
+TRICERATOPS pins old numpy/scipy/astropy, so install it in a separate venv, not the main one.
+
+usage: python triceratops_fpp.py PREP.npz N_RUNS [N_DRAWS]
+
+PREP.npz/.json come from triceratops_prep.py. Uses the cached TESSCut cutouts in
+$PLANET_AGENT_HOME/cache (any */tesscut/ folder) instead of searching MAST again, uses the
+real TESS-SPOC apertures, and repeats calc_probs N_RUNS times (the FPP scatters from run to
+run; report mean and spread). Without high-resolution imaging (no contrast curve) the result
+cannot validate a planet by the usual standard (FPP < 0.015 and NFPP < 0.001 *with* imaging);
+it says which scenarios the TESS data alone allow.
+Writes PREP_triceratops.json next to the input.
+"""
+import json
+import sys
+import time
+import warnings
+from pathlib import Path
+
+import numpy as np
+
+warnings.filterwarnings("ignore")
+import os  # noqa: E402
+
+import lightkurve  # noqa: E402
+import triceratops.triceratops as tr  # noqa: E402
+
+prep = Path(sys.argv[1])
+n_runs = int(sys.argv[2])
+n_draws = int(sys.argv[3]) if len(sys.argv) > 3 else 1_000_000
+d = np.load(prep)
+meta = json.loads(prep.with_suffix(".json").read_text())
+home = Path(os.environ.get("PLANET_AGENT_HOME", "planet-agent-data"))
+cutouts = list(home.joinpath("cache").rglob("tess-s*_astrocut.fits"))
+
+
+class _Local:
+    def __init__(self, path):
+        self.path = path
+
+    def download_all(self, **kw):
+        return [lightkurve.TessTargetPixelFile(str(self.path))]
+
+
+def local_search_tesscut(target, sector):
+    ra, dec = target.ra.deg, target.dec.deg
+    for p in cutouts:
+        if p.name.startswith(f"tess-s{int(sector):04d}-") and f"_{ra:.6f}_{dec:.6f}_" in p.name:
+            return _Local(p)
+    print(f"sector {sector}: no cached cutout, asking MAST", flush=True)
+    return _orig_search(target=target, sector=sector)
+
+
+_orig_search = lightkurve.search_tesscut
+tr.lightkurve.search_tesscut = local_search_tesscut
+
+t0 = time.time()
+target = tr.target(ID=meta["tic"], sectors=np.array(meta["sectors"]), search_radius=10)
+stars = target.stars
+near = stars[stars["sep (arcsec)"] < 60] if "sep (arcsec)" in stars else stars.head(10)
+print(near[[c for c in ("ID", "Tmag", "ra", "dec", "sep (arcsec)", "PA (deg)") if c in near]].to_string(), flush=True)
+
+# sanity check: the target sits inside (or next to) each sector's aperture
+aps = [np.array(a) for a in meta["apertures"]]
+for sec, ap, pc in zip(meta["sectors"], aps, target.pix_coords):
+    dist = np.min(np.hypot(ap[:, 0] - pc[0, 0], ap[:, 1] - pc[0, 1]))
+    if dist > 1.0:
+        sys.exit(f"sector {sec}: target at {pc[0]} is {dist:.1f} px from the aperture; frames disagree, stop.")
+print("apertures line up with the target in every sector", flush=True)
+
+target.calc_depths(tdepth=meta["depth_central"], all_ap_pixels=aps)
+cols = [c for c in ("ID", "Tmag", "sep (arcsec)", "fluxratio", "tdepth") if c in target.stars]
+print(target.stars[cols].head(12).to_string(), flush=True)
+possible = target.stars[target.stars["tdepth"] > 0]
+print(f"stars that could produce the dip (implied eclipse depth <= 100%): {len(possible)}", flush=True)
+
+fpp, nfpp, tables = [], [], []
+for k in range(n_runs):
+    target.calc_probs(time=d["time"], flux_0=d["flux"], flux_err_0=meta["flux_err"], P_orb=meta["period"],
+                      exptime=meta["bin_min"] / 1440.0, N=n_draws, parallel=True, verbose=0)
+    fpp.append(float(target.FPP)); nfpp.append(float(target.NFPP))
+    tables.append(target.probs[["ID", "scenario", "prob"]].to_dict("records"))
+    print(f"run {k + 1}/{n_runs}: FPP {target.FPP:.4g}  NFPP {target.NFPP:.4g}  ({time.time() - t0:.0f} s)", flush=True)
+
+scen = {}
+for tab in tables:
+    for r in tab:
+        scen.setdefault(f"{r['scenario']}|{r['ID']}", []).append(float(r["prob"]))
+top = sorted(((k, float(np.mean(v))) for k, v in scen.items()), key=lambda x: -x[1])[:10]
+res = {"input": str(prep), "triceratops": "1.1.0", "n_runs": n_runs, "n_draws": n_draws,
+       "contrast_curve": None, "period": meta["period"], "depth_central": meta["depth_central"],
+       "sectors": meta["sectors"], "bin_min": meta["bin_min"], "flux_err": meta["flux_err"],
+       "FPP": fpp, "NFPP": nfpp, "FPP_mean": float(np.mean(fpp)), "FPP_std": float(np.std(fpp)),
+       "NFPP_mean": float(np.mean(nfpp)), "NFPP_std": float(np.std(nfpp)),
+       "top_scenarios": [{"scenario": k.split("|")[0], "ID": k.split("|")[1], "prob": p} for k, p in top],
+       "n_stars_possible_source": int(len(possible)),
+       "stars": target.stars[cols].head(20).to_dict("records")}
+out = prep.with_name(prep.stem + "_triceratops.json")
+out.write_text(json.dumps(res, indent=1, default=str))
+print(f"\nFPP {res['FPP_mean']:.4g} +- {res['FPP_std']:.2g}; NFPP {res['NFPP_mean']:.4g} +- {res['NFPP_std']:.2g}")
+print("most probable scenarios (mean over runs):")
+for s in res["top_scenarios"]:
+    print(f"  {s['scenario']:6s} TIC {s['ID']}: {s['prob']:.4g}")
+print("wrote", out)

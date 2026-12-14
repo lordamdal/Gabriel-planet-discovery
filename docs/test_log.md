@@ -217,8 +217,35 @@ T0 1332.2921 BTJD, timing sigma 2.6-3.5 h) were written before any of those data
 `8009a091bdad12b0f89bafea7e7966c5f76dddf6cc963fec53623fc01feccb74`. Checking the first new TESS
 sectors at these times, without refitting, is the next real test.
 
-Still open: the five faint Gaia neighbours 25-37" away are not excluded (the pixel test only
-leans to the target); TRICERATOPS; high-resolution imaging; a person's check of ExoFOP.
+### TIC 32154846: TRICERATOPS (14 December 2026)
+
+TRICERATOPS 1.1.0 (Giacalone et al. 2021), `followup/triceratops_prep.py` and
+`followup/triceratops_fpp.py`, Slurm job 323766. Input: TESS-SPOC PDCSAP light curves,
+biweight-detrended (0.75 d, transits masked), folded at P 16.107802 d, T0 1332.2921 BTJD and
+binned; the real TESS-SPOC aperture of each sector; field stars within 10 px from the TIC with
+Gaia. 20 runs of 1,000,000 draws per variant; no contrast curve (no high-resolution imaging).
+TRICERATOPS pins numpy 1.26 / scipy 1.13 / astropy 7.2, so it runs in its own environment.
+
+| Variant | FPP | NFPP |
+|---|---|---|
+| Sectors 27-39, 65, 68, 69 (600 and 200 s), 10-min bins | 0.089 +- 0.003 | 0.039 +- 0.001 |
+| All 27 sectors (incl. 1800 s), 30-min bins | 0.051 +- 0.003 | 0.0108 +- 0.0003 |
+
+Most likely scenarios (10-min variant, mean of 20 runs): planet on the target 0.756, planet on
+the target with an unresolved bound companion 0.153, planet on a bound companion 0.047,
+eclipsing binaries on the neighbours TIC 650364568 (25", T 18.3), 32154852, 32154845,
+32154850 together about 0.04. Five field stars could produce the dip at all (eclipse depths
+11-27% needed).
+
+Reading: **not validated**. The usual bar is FPP < 0.015 and NFPP < 0.001 with
+high-resolution imaging; both variants miss it, NFPP by 10-40 times. The planet-on-target
+scenario dominates, so nothing points to a false positive, but the faint neighbours are not
+excluded by TESS data alone. Seeing-limited ground photometry of one transit would separate
+them (25-49" is several seeing disks), and a contrast curve from high-resolution imaging would
+constrain the bound-companion scenarios; then rerun TRICERATOPS with it.
+
+Still open: the faint neighbours (ground photometry); high-resolution imaging; a person's check
+of ExoFOP; the frozen predictions (`followup/check_preregistration.py`).
 
 ## 8. What the process taught us (for the methods section)
 

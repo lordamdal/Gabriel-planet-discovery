@@ -160,6 +160,7 @@ def tic32154846():
              "result": f"Dominated by pixel systematics (χ²/dof {cen['chi2_min']/cen['dof']:.1f}); "
                        f"the free fit lands {cen['best_offset_total_arcsec']:.0f}″ away, as fits at random phases do",
              "source": "devtools/deep/centroid_TIC32154846.json", "image": img("centroid_TIC32154846.png")},
+            triceratops_test(),
         ],
         "preregistration": {
             "file": "preregistrations/TIC32154846_2026-12-14.json", "sha256": sha,
@@ -168,9 +169,35 @@ def tic32154846():
             "sigma_hours": [preds[0]["sigma_hours"], preds[-1]["sigma_hours"]], "rule": pre["rule"],
             "committed_in": "a90062b (pushed to GitHub)",
         },
-        "open": ["Exclude the faint Gaia neighbours 25–37″ away", "Statistical validation (TRICERATOPS)",
-                 "High-resolution imaging", "ExoFOP check by a person",
+        "open": ["Exclude the faint Gaia neighbours 25–49″ away (ground-based photometry resolves them)",
+                 "High-resolution imaging with a contrast curve (then rerun TRICERATOPS with it)", "ExoFOP check by a person",
                  "Check the frozen predictions when new TESS sectors are released"],
+    }
+
+
+def triceratops_test():
+    """TRICERATOPS runs (followup/triceratops_fpp.py, job 323766): two light-curve variants."""
+    v = {k: json.loads((DEEP / "tri" / f"tic32154846_{k}_triceratops.json").read_text()) for k in ("s27-69", "all30")}
+    a, b = v["s27-69"], v["all30"]
+    scen = {}
+    for s in a["top_scenarios"]:
+        key = {"TP": "planet on target", "PTP": "planet, target+companion",
+               "STP": "planet on companion", "DTP": "planet, diluted"}.get(s["scenario"])
+        key = key or ("neighbour EB" if s["scenario"].startswith("NEB") else s["scenario"])
+        scen[key] = scen.get(key, 0) + s["prob"]
+    return {
+        "name": "Statistical validation (TRICERATOPS)", "verdict": "weak",
+        "question": "Given the light curve, the star field and the apertures, how likely is each false-positive scenario?",
+        "result": f"FPP {a['FPP_mean']:.3f} ± {a['FPP_std']:.3f}, NFPP {a['NFPP_mean']:.3f} ± {a['NFPP_std']:.3f} "
+                  f"({len(a['sectors'])} sectors, {a['bin_min']:.0f}-min bins); "
+                  f"all {len(b['sectors'])} sectors at {b['bin_min']:.0f} min: FPP {b['FPP_mean']:.3f} ± {b['FPP_std']:.3f}, "
+                  f"NFPP {b['NFPP_mean']:.4f} ± {b['NFPP_std']:.4f}",
+        "explanation": "Not validated: the usual bar is FPP < 0.015 and NFPP < 0.001, with high-resolution imaging. "
+                       "Most of the probability is a planet on the target, but eclipsing binaries on the faint "
+                       f"neighbours keep NFPP at 1–4%. {a['n_runs']} runs of {a['n_draws']:,} draws each; no contrast curve.",
+        "source": "devtools/deep/tic32154846_tic3215-tri_323766.log (job 323766); devtools/deep/tri/*_triceratops.json",
+        "bars": [{"label": k, "value": round(p * 100, 1)} for k, p in sorted(scen.items(), key=lambda x: -x[1])],
+        "bars_unit": "% probability, 10 most likely scenarios (10-min variant)",
     }
 
 

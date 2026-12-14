@@ -10,3 +10,4 @@ logs/
 .anthropic_key
 candidates_summary.csv
 followup-out/
+*_gaia_background.csv

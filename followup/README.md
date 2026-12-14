@@ -19,6 +19,8 @@ with `srun` die when the login session ends.
 | `tesscut_centroid.py` | Difference-image centroid on TESSCut cutouts: where is the in-transit light loss? | `tesscut_centroid.py candidate.json [outdir]` |
 | `pixel_depth_map.py` | PSF amplitude of the dimming at the target and at each Gaia neighbour, against random phases. | `pixel_depth_map.py candidate.json [outdir] [N_NULL]` |
 | `check_preregistration.py` | Do frozen transit predictions hold in data taken after they were written? Verifies the SHA-256 first. | `check_preregistration.py PREREG.json RA DEC [MIN_SECTOR]` |
+| `triceratops_prep.py` | Folded, binned TESS-SPOC light curve and the real apertures, as TRICERATOPS input. | `triceratops_prep.py TIC P T0 DUR_H OUT.npz [SECTORS] [BIN_MIN]` |
+| `triceratops_fpp.py` | TRICERATOPS false-positive probabilities (FPP, NFPP) per scenario. Needs its own venv: TRICERATOPS pins old numpy/scipy/astropy. | `triceratops_fpp.py OUT.npz N_RUNS [N_DRAWS]` |
 | `build_followup.py` | Writes the dashboard's Follow-up records from the outputs above (written for the December 2026 checks). | `build_followup.py` |
 
 Rules: every number in a follow-up record must come from one of these outputs, and passing
