@@ -96,10 +96,15 @@ def tesscut_photometry(target: str, sector: int, ra: float, dec: float, dest: Pa
     """Simple-aperture photometry on a TESSCut cutout: pixels within ap_radius_px of the star,
     background = median of pixels > 3 px away. Returns time, normalised flux, info."""
     import lightkurve as lk
-    sr = lk.search_tesscut(target, sector=sector)
-    if len(sr) == 0:
-        raise DataUnavailable(f"no TESSCut cutout for {target} sector {sector}")
-    tpf = sr[0].download(cutout_size=cutout, download_dir=str(dest))
+    # A cutout already on disk is read directly: the MAST TESSCut search can time out for an hour.
+    cached = sorted(Path(dest).rglob(f"tess-s{int(sector):04d}-*_{ra:.6f}_{dec:.6f}_{cutout}x{cutout}_astrocut.fits"))
+    if cached:
+        tpf = lk.read(str(cached[0]))
+    else:
+        sr = lk.search_tesscut(target, sector=sector)
+        if len(sr) == 0:
+            raise DataUnavailable(f"no TESSCut cutout for {target} sector {sector}")
+        tpf = sr[0].download(cutout_size=cutout, download_dir=str(dest))
     q = tpf.quality == 0
     t = tpf.time.value[q]
     f = np.asarray(tpf.flux.value[q], float)
