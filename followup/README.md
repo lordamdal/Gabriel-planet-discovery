@@ -25,6 +25,7 @@ with `srun` die when the login session ends.
 | `summarize_review.py` | One line per reviewed signal: seasons, SAP, random phases, detrending; survives or drop. | `summarize_review.py REVIEW_DIR` |
 | `gaia_recheck.py` | Reruns the Gaia DR3 neighbour check where a run could not reach Gaia. | `gaia_recheck.py RUN_PATTERN OUT.json` |
 | `build_followup_batch.py` | Follow-up records for every new_candidate of a large search; with PIXEL_DIR also the hold-out and pixel tests. | `build_followup_batch.py RUN_PATTERN REVIEW_DIR TRI_DIR LABEL [PIXEL_DIR]` |
+| `candidate_packet.py` | Everything a proposal or follow-up request needs: transit fit (batman + emcee) of all TESS data, stellar density vs TIC, the faintest blend the transit shape allows, Gaia DR3 binarity flags and neighbours that could mimic the dip, frozen 2027 predictions (SHA-256), observable transits from southern sites, finder chart. | `candidate_packet.py candidate.json OUTDIR [N_STEPS] [P T0 DUR_H]` |
 | `build_followup.py` | Writes the dashboard's Follow-up records from the outputs above (written for the December 2026 checks). | `build_followup.py` |
 
 Rules: every number in a follow-up record must come from one of these outputs, and passing
