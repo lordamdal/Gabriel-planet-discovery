@@ -70,11 +70,24 @@ print(near[[c for c in ("ID", "Tmag", "ra", "dec", "sep (arcsec)", "PA (deg)") i
 
 # sanity check: the target sits inside (or next to) each sector's aperture
 aps = [np.array(a) for a in ap_pixels]
+bad = []
 for sec, ap, pc in zip(ap_sectors, aps, target.pix_coords):
     dist = np.min(np.hypot(ap[:, 0] - pc[0, 0], ap[:, 1] - pc[0, 1]))
     if dist > 1.0:
-        sys.exit(f"sector {sec}: target at {pc[0]} is {dist:.1f} px from the aperture; frames disagree, stop.")
-print("apertures line up with the target in every sector", flush=True)
+        print(f"sector {sec}: target at {pc[0]} is {dist:.1f} px from the aperture; frames disagree "
+              "(e.g. the cutout and the TESS-SPOC aperture are on different CCDs); sector left out", flush=True)
+        bad.append(sec)
+if bad:
+    good = [i for i, sec in enumerate(ap_sectors) if sec not in bad]
+    if not good:
+        sys.exit("no sector where the aperture and the target line up; stop.")
+    ap_sectors = [ap_sectors[i] for i in good]
+    aps = [aps[i] for i in good]
+    target = tr.target(ID=meta["tic"], sectors=np.array(ap_sectors), search_radius=10)
+    for sec, ap, pc in zip(ap_sectors, aps, target.pix_coords):
+        if np.min(np.hypot(ap[:, 0] - pc[0, 0], ap[:, 1] - pc[0, 1])) > 1.0:
+            sys.exit(f"sector {sec} still disagrees after rebuilding; stop.")
+print(f"apertures line up with the target in sectors {ap_sectors}", flush=True)
 
 target.calc_depths(tdepth=meta["depth_central"], all_ap_pixels=aps)
 cols = [c for c in ("ID", "Tmag", "sep (arcsec)", "fluxratio", "tdepth") if c in target.stars]
@@ -97,7 +110,7 @@ for tab in tables:
 top = sorted(((k, float(np.mean(v))) for k, v in scen.items()), key=lambda x: -x[1])[:10]
 res = {"input": str(prep), "triceratops": "1.1.0", "n_runs": n_runs, "n_draws": n_draws,
        "contrast_curve": None, "period": meta["period"], "depth_central": meta["depth_central"],
-       "sectors": meta["sectors"], "field_model_sectors": ap_sectors, "bin_min": meta["bin_min"], "flux_err": meta["flux_err"],
+       "sectors": meta["sectors"], "field_model_sectors": ap_sectors, "field_model_sectors_dropped": bad, "bin_min": meta["bin_min"], "flux_err": meta["flux_err"],
        "FPP": fpp, "NFPP": nfpp, "FPP_mean": float(np.mean(fpp)), "FPP_std": float(np.std(fpp)),
        "NFPP_mean": float(np.mean(nfpp)), "NFPP_std": float(np.std(nfpp)),
        "top_scenarios": [{"scenario": k.split("|")[0], "ID": k.split("|")[1], "prob": p} for k, p in top],
