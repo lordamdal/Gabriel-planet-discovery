@@ -208,6 +208,28 @@ of them; that needs high-resolution imaging or ground-based photometry. All rema
 The first hold-out fit of TIC 30194759 (with our TESSCut photometry in the training data) locked onto a
 deep event in that photometry (P 13.905 d, 4036 ppm) instead of the search signal; hence the `spoc` option.
 
+## Transit fits, Gaia binarity and frozen 2027 predictions (15 December)
+
+`followup/candidate_packet.py` (Slurm job 329197): batman + emcee fit of all TESS data for the six best
+candidates, stellar density from the transit against the TIC value, Gaia DR3 binarity flags, the faintest
+blend the transit shape allows, and transit predictions for 2027 frozen with SHA-256 (kept in the data
+directory, not in this repository). No Gaia binarity flag (RUWE, non_single_star, RV scatter, multi-peak
+images) on any of the six hosts.
+
+| Star | Rp (Earth) | b | Density: transit vs TIC | Our TESSCut depth / TESS-SPOC depth |
+|---|---|---|---|---|
+| TIC 149217322 | 3.4 | 0.47 | 0.13 vs 0.24 g/cm3 (-1.0 sigma) | 0.31 +- 0.07 |
+| TIC 150029903 | 7.3 | 0.33 | 0.35 vs 0.26 g/cm3 (+0.8 sigma) | 1.66 +- 0.10 |
+| TIC 150032444 | 2.6 | 0.46 | 0.08 vs 0.33 g/cm3 (-2.6 sigma) | 0.91 +- 0.14 |
+| TIC 29778632 | 5.2 | 0.90 | 0.06 vs 0.56 g/cm3 (-3.1 sigma) | 1.11 +- 0.08 |
+| TIC 30194759 | 3.1 | 0.54 | 2.38 vs 2.69 g/cm3 (-0.2 sigma) | 0.78 +- 0.06 |
+| TIC 32154846 | 1.7 | 0.77 | 1.78 vs 4.63 g/cm3 (-0.5 sigma) | 1.28 +- 0.22 |
+
+Reading: TIC 29778632's transit prefers a near-grazing orbit and a lower stellar density than the
+catalogue (a blend, grazing geometry or an eccentric orbit would do that). TIC 150029903 and TIC 30194759
+have different depths in our TESSCut photometry than in TESS-SPOC. Ground-based photometry and
+high-resolution imaging are the next steps; the team is preparing those requests outside this repository.
+
 ## Incidents and fixes
 
 - GPU memory: the box search now sizes its chunks from free GPU memory and halves them on out-of-memory (commit 616bcbd); the 24 GB A30 cards no longer fail on long light curves.
