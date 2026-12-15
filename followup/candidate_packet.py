@@ -187,8 +187,9 @@ t12 = (t14 - t23) / 2
 with np.errstate(divide="ignore", invalid="ignore"):
     dm = 2.5 * np.log10((t12 / (t14 - t12)) ** 2 / ch[:, 2] ** 2)
 dm = np.where(np.isfinite(dm) & (t23 > 0), dm, np.inf)
-DM_MAX = float(np.percentile(dm, 99.7))
-fit["delta_mag_max_blend"] = {"value_99.7pct": DM_MAX, "median": float(np.median(dm)),
+DM_MAX = float(np.quantile(dm, 0.997, method="higher"))  # inf (no limit) if >0.3% of samples are grazing
+fit["delta_mag_max_blend"] = {"value_99.7pct": DM_MAX, "median": float(np.quantile(dm, 0.5, method="higher")),
+                              "fraction_grazing_no_limit": float(np.mean(~np.isfinite(dm))),
                               "rule": "Vanderburg et al. 2019: a blended source fainter than this cannot make the transit shape"}
 fit["rho_star_gcc"] = q(rho)
 fit["a_rs"] = q(aR)
