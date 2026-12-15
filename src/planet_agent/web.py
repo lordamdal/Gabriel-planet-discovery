@@ -20,6 +20,7 @@ import base64
 import gzip
 import json
 import threading
+import time
 import mimetypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -266,10 +267,33 @@ def _stamp(run_dir: Path) -> tuple:
 class RunCache:
     """Light (record-free) runs, parsed once and re-read only when their files change."""
 
-    def __init__(self, runs_dir: Path):
+    def __init__(self, runs_dir: Path, recheck_s: float = 60.0):
         self.runs_dir = Path(runs_dir)
         self._runs: dict[str, tuple[tuple, dict | None]] = {}
         self._lock = threading.Lock()
+        self._plock = threading.Lock()
+        self.recheck_s = recheck_s
+        self._payload: tuple[float, str, bytes, bytes] | None = None   # (checked, fingerprint, json, gzip)
+
+    def payload(self) -> tuple[bytes, bytes]:
+        """The /api/data body as (json, gzip). With many runs on network storage, checking every
+        run's files and re-serialising takes seconds, so the finished body is kept and the runs
+        are re-checked at most every recheck_s seconds; it is rebuilt only if something changed."""
+        with self._plock:
+            now = time.time()
+            if self._payload and now - self._payload[0] < self.recheck_s:
+                return self._payload[2], self._payload[3]
+            d = self.data()
+            fp = json.dumps([d["runs_dir"], sorted((k, v[0]) for k, v in self._runs.items()),
+                             d.get("scout") and d["scout"].get("checked_utc"),
+                             [(r.get("target"), r.get("signal_id"), r.get("status"), r.get("tri_fpp"),
+                               len(r.get("tests", []))) for r in d.get("followup", [])]], default=str)
+            if self._payload and self._payload[1] == fp:
+                self._payload = (now,) + self._payload[1:]
+            else:
+                body = json.dumps(d, default=str).encode()
+                self._payload = (now, fp, body, gzip.compress(body, compresslevel=5))
+            return self._payload[2], self._payload[3]
 
     def data(self) -> dict:
         with self._lock:
@@ -298,11 +322,11 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # quiet
         pass
 
-    def _send(self, code: int, body: bytes, ctype: str):
+    def _send(self, code: int, body: bytes, ctype: str, pre_gzipped: bytes | None = None):
         gz = (len(body) > 1024 and ("json" in ctype or "html" in ctype)
               and "gzip" in self.headers.get("Accept-Encoding", ""))
         if gz:
-            body = gzip.compress(body, compresslevel=5)
+            body = pre_gzipped if pre_gzipped is not None else gzip.compress(body, compresslevel=5)
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         if gz:
@@ -321,8 +345,8 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/data":
             if self.cache is None:
                 type(self).cache = RunCache(self.runs_dir)
-            body = json.dumps(self.cache.data(), default=str).encode()
-            return self._send(200, body, "application/json")
+            body, gz = self.cache.payload()
+            return self._send(200, body, "application/json", pre_gzipped=gz)
         if path == "/api/record":
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             rec = load_record(self.runs_dir, q.get("run", ""), q.get("target", ""), q.get("signal", ""))

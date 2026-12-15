@@ -188,9 +188,14 @@ dialog::backdrop{background:rgba(29,27,26,.45);backdrop-filter:grayscale(1)}
 .test .viz svg{width:100%;height:auto;max-width:420px}
 @media (max-width:760px){.test{grid-template-columns:1fr}.test .viz{border-left:0;border-top:var(--b)}}
 .prereg code{word-break:break-all;font-size:11.5px}
+.vdot{display:inline-block;width:12px;height:12px;border:2px solid var(--ink);background:var(--c);margin-right:3px;vertical-align:-1px}
+.fu-tbl tr.fu-detail>td{padding:12px 0 18px;background:var(--paper)}
+.fu-tbl tr.sel td{background:color-mix(in srgb,var(--yellow) 45%,transparent)}
+.fu-head h3 small{font-size:.55em;opacity:.7}
 .fu.mini .fu-head h3{font-size:22px}
 .fu details>summary{cursor:pointer;padding:10px 18px;font:400 13px var(--display);text-transform:uppercase;list-style:none}
 .fu details>summary::before{content:"▸ "} .fu details[open]>summary::before{content:"▾ "}
+.tile.long b, .tile.long .n, .tile.long strong{font-size:clamp(28px,3.4vw,44px)}
 footer{font-size:12px;opacity:.75;margin-top:40px;border-top:var(--b);padding-top:12px}
 </style>
 </head>
@@ -305,7 +310,7 @@ function fmt(x, nd=4){
 }
 const tag = k => `<span class="tag ${cinfo(k).dk?"dk":""}" style="--c:${cvar(k)}">${esc(cinfo(k).l)}</span>`;
 
-let DATA = {runs:[]}, SIGS = [];
+let DATA = {runs:[]}, SIGS = [], SIG_BY_K = new Map();
 const PAGE_SIZE = {signals: 50, runs: 24, errors: 25, scout: 30};
 const state = {cls:new Set(), q:"", run:"all", sort:"default", asc:false, tab:"chart",
   page: {signals:1, runs:1, errors:1, scout:1}};
@@ -358,6 +363,7 @@ async function load(){
     $("#src").textContent = "Live from " + DATA.runs_dir + " · loaded " + new Date().toLocaleTimeString();
   }
   SIGS = DATA.runs.flatMap(r => r.signals.map((s,i) => ({...s, _k:`${r.id}::${i}`})));
+  SIG_BY_K = new Map(SIGS.map(s => [s._k, s]));
   buildRunSel(); render();
 }
 $("#reload").onclick = load;
@@ -402,7 +408,7 @@ function renderTiles(){
     {n:n("astrophysical_false_positive")+n("false_alarm"), l:"Rejected", c:"orange", k:"astrophysical_false_positive"},
   ];
   if (errs) T.push({n:errs, l:"Target errors", c:"red"});
-  $("#tiles").innerHTML = T.map(t => `<div class="tile ${t.hot&&t.n?"hot":""}" style="--c:var(--${t.c})" ${t.k?`data-cls="${t.k}"`:""}>
+  $("#tiles").innerHTML = T.map(t => `<div class="tile ${t.hot&&t.n?"hot":""} ${String(t.n).length>4?"long":""}" style="--c:var(--${t.c})" ${t.k?`data-cls="${t.k}"`:""}>
     <div class="n">${t.n}</div><div class="l">${t.l}</div></div>`).join("");
   document.querySelectorAll(".tile[data-cls]").forEach(el => el.onclick = () => {
     const k = el.dataset.cls, group = k === "known_planet_recovered" ? [k,"known_toi_or_ctoi_recovered"]
@@ -418,22 +424,27 @@ function renderScatter(){
   const el = $("#scatter");
   if (!pts.length){ el.innerHTML = `<div class="empty">No signals to plot yet.<br>Run <code>planet-agent hunt</code> and reload.</div>`; return; }
   const W=760, H=430, m={l:62, r:18, t:14, b:46};
-  const lx = pts.map(p => Math.log10(p.period)), ly = pts.map(p => Math.log10(p.depth_ppm));
-  let x0=Math.floor(Math.min(...lx)*2)/2-.25, x1=Math.ceil(Math.max(...lx)*2)/2+.25;
-  let y0=Math.floor(Math.min(...ly)*2)/2-.25, y1=Math.ceil(Math.max(...ly)*2)/2+.25;
+  let mnx=Infinity, mxx=-Infinity, mny=Infinity, mxy=-Infinity, smax=10;
+  for (const p of pts){ const a=Math.log10(p.period), b=Math.log10(p.depth_ppm);
+    if (a<mnx) mnx=a; if (a>mxx) mxx=a; if (b<mny) mny=b; if (b>mxy) mxy=b; if ((p.snr||7)>smax) smax=p.snr||7; }
+  let x0=Math.floor(mnx*2)/2-.25, x1=Math.ceil(mxx*2)/2+.25;
+  let y0=Math.floor(mny*2)/2-.25, y1=Math.ceil(mxy*2)/2+.25;
   if (x1-x0 < 1){ x0-=.5; x1+=.5 } if (y1-y0 < 1){ y0-=.5; y1+=.5 }
   const X = v => m.l + (Math.log10(v)-x0)/(x1-x0)*(W-m.l-m.r);
   const Y = v => H-m.b - (Math.log10(v)-y0)/(y1-y0)*(H-m.t-m.b);
   const ticks = (a,b) => { const t=[]; for(let e=Math.floor(a); e<=Math.ceil(b); e++) for (const k of [1,2,5]){ const v=k*10**e; if (Math.log10(v)>=a && Math.log10(v)<=b) t.push(v);} return t; };
   const tl = v => v >= 1000 ? (v/1000)+"k" : String(+v.toPrecision(3));
   const xt = ticks(x0,x1), yt = ticks(y0,y1);
-  const snrs = pts.map(p => p.snr || 7), smax = Math.max(...snrs, 10);
-  const R = p => 5 + 11*Math.sqrt(Math.min(p.snr||7, smax)/smax);
+  // Many points: draw rejected signals on a canvas (cheap) and keep SVG dots only for the rest.
+  const BIG = pts.length > 2000, BULK = new Set(["false_alarm", "astrophysical_false_positive"]);
+  const bulk = BIG ? pts.filter(p => BULK.has(p.classification)) : [];
+  const svgPts = BIG ? pts.filter(p => !BULK.has(p.classification)) : pts;
+  const R = p => (BIG ? 4 : 5) + (BIG ? 7 : 11)*Math.sqrt(Math.min(p.snr||7, smax)/smax);
   const inks = [...new Set(ORDER.map(k => cinfo(k).c)), "gray"];
   const defs = inks.map(c => `<pattern id="ht-${c}" width="4.2" height="4.2" patternUnits="userSpaceOnUse" patternTransform="rotate(30)"><rect width="4.2" height="4.2" fill="var(--card)"/><circle cx="2.1" cy="2.1" r="1.45" fill="var(--${c})"/></pattern>`).join("");
   // draw big ones first so small stay clickable; new candidates on top
-  const order = [...pts].sort((a,b) => (a.classification==="new_candidate") - (b.classification==="new_candidate") || R(b)-R(a));
-  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Period versus depth of reported signals">
+  const order = [...svgPts].sort((a,b) => (a.classification==="new_candidate") - (b.classification==="new_candidate") || R(b)-R(a));
+  el.innerHTML = `<div style="position:relative">${BIG?`<canvas style="position:absolute;inset:0;width:100%;height:100%"></canvas>`:""}<svg style="position:relative" viewBox="0 0 ${W} ${H}" role="img" aria-label="Period versus depth of reported signals">
     <defs>${defs}</defs>
     <g class="axis">
       ${xt.map(v => `<line class="gridl" x1="${X(v)}" x2="${X(v)}" y1="${m.t}" y2="${H-m.b}"/><text x="${X(v)}" y="${H-m.b+18}" text-anchor="middle">${tl(v)}</text>`).join("")}
@@ -448,11 +459,19 @@ function renderScatter(){
         <circle class="face" cx="${x}" cy="${y}" r="${r}" fill="url(#ht-${c})" stroke="var(--ink)" stroke-width="2"/>
         ${p.classification==="new_candidate" ? `<circle cx="${x}" cy="${y}" r="${r+5}" fill="none" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="3 3"/>` : ""}
       </g>`; }).join("")}
-  </svg>
-  <div class="legend">${ORDER.filter(k => pts.some(p => p.classification===k)).map(k => `<span><i style="--c:${cvar(k)}"></i>${esc(cinfo(k).l)}</span>`).join("")}<span>· dot size ∝ √SNR</span></div>`;
+  </svg></div>
+  <div class="legend">${ORDER.filter(k => pts.some(p => p.classification===k)).map(k => `<span><i style="--c:${cvar(k)}"></i>${esc(cinfo(k).l)}</span>`).join("")}<span>· dot size ∝ √SNR${BIG?` · ${bulk.length.toLocaleString()} rejected signals drawn as small flat dots (not clickable; use the Signals tab)`:""}</span></div>`;
+  if (BIG){
+    const cv = el.querySelector("canvas"), ctx = cv.getContext("2d"), css = getComputedStyle(document.documentElement);
+    cv.width = W*2; cv.height = H*2; ctx.scale(2, 2);
+    const col = {}; for (const p of bulk){ const c = cinfo(p.classification).c;
+      col[c] = col[c] || css.getPropertyValue("--"+c).trim() || "#888";
+      ctx.globalAlpha = .45; ctx.fillStyle = col[c];
+      ctx.beginPath(); ctx.arc(X(p.period), Y(p.depth_ppm), 1.8, 0, 6.283); ctx.fill(); }
+  }
   const tip = $("#tip");
   el.querySelectorAll(".pt").forEach(g => {
-    const s = SIGS.find(x => x._k === g.dataset.k);
+    const s = SIG_BY_K.get(g.dataset.k);
     g.onmousemove = e => { tip.style.display="block"; tip.style.left=(e.clientX+14)+"px"; tip.style.top=(e.clientY+14)+"px";
       tip.innerHTML = `<b>${esc(s.target)} · ${esc(s.signal_id)}</b><br>P = ${fmt(s.period,6)} d · ${fmt(s.depth_ppm)} ppm<br>SNR ${fmt(s.snr,3)} · SDE ${fmt(s.sde,3)}<br>${tag(s.classification)}`; };
     g.onmouseleave = () => tip.style.display = "none";
@@ -524,7 +543,7 @@ function renderTable(){
   bindPager(panel, "signals", renderTable);
   document.querySelectorAll("#tbl th").forEach(th => th.onclick = () => {
     const k = th.dataset.k; if (state.sort === k) state.asc = !state.asc; else { state.sort = k; state.asc = false; } state.page.signals=1; renderTable(); });
-  document.querySelectorAll("#tbl tr.r").forEach(tr => tr.onclick = () => openDetail(SIGS.find(s => s._k === tr.dataset.k)));
+  document.querySelectorAll("#tbl tr.r").forEach(tr => tr.onclick = () => openDetail(SIG_BY_K.get(tr.dataset.k)));
 }
 
 /* ---------- runs */
@@ -615,6 +634,7 @@ const VERDICT = {
   fail:         {l:"Failed", c:"red", dk:true},
   weak:         {l:"Weak support", c:"yellow", dk:false},
   inconclusive: {l:"Inconclusive", c:"gray", dk:false},
+  meets:        {l:"Meets FPP/NFPP · no imaging", c:"blue", dk:true},
 };
 const vtag = v => { const k = VERDICT[v] || {l:v, c:"gray"}; return `<span class="tag ${k.dk?"dk":""}" style="--c:var(--${k.c})">${esc(k.l)}</span>`; };
 
@@ -638,7 +658,7 @@ function svgScan(sc){
 }
 function svgBars(bars, unit){
   const isSig = bars[0].sigma != null, vals = bars.map(b => isSig ? b.sigma : (b.value ?? b.ppm)), pct = /%/.test(unit||"");
-  const W=400, rowH=22, L=pct ? 178 : 104, R=bars.some(b => b.err) ? 92 : 56, H=bars.length*rowH+18;
+  const W=420, rowH=22, L=pct ? 205 : 104, R=bars.some(b => b.err) ? 92 : 56, H=bars.length*rowH+18;
   const lo = Math.min(0,...vals), hi = Math.max(...vals.map((x,i) => x + (bars[i].err||0)), isSig?2:1);
   const X = x => L + (x-lo)/(hi-lo||1)*(W-L-R);
   const rows = bars.map((b,i) => { const val = vals[i], y = 6+i*rowH, x0 = X(0), x1 = X(val);
@@ -665,36 +685,70 @@ function testHTML(t){
     ${t.explanation?`<p class="why">${esc(t.explanation)}</p>`:""}<div class="src">Source: ${esc(t.source||"–")} ${img2}</div></div>
     <div class="viz ${viz?"":"empty"}">${viz}</div></div>`;
 }
+function fuCard(r, collapsed){
+  const st = FU_STATUS[r.status] || {l:r.status, c:"gray"}, e = r.ephemeris || {}, tests = r.tests || [];
+  const counts = {}; tests.forEach(t => counts[t.verdict] = (counts[t.verdict]||0) + 1);
+  const kv = [["Period (d)", e.period_d], ["T0 (BTJD)", e.t0_btjd], ["Duration (h)", e.duration_h], ["Depth (ppm)", e.depth_ppm], ["Radius (R⊕)", e.radius_earth_at_detection]]
+    .filter(x => x[1] != null).map(([k,v]) => `<div><b>${k}</b><span>${esc(v)}</span></div>`).join("");
+  const pr = r.preregistration;
+  const body = `<div class="fu-body">
+    <div class="score">${Object.keys(VERDICT).filter(v => counts[v]).map(v => `${vtag(v)}<b style="margin-right:8px">× ${counts[v]}</b>`).join("")}</div>
+    ${kv?`<div class="kv">${kv}</div>`:""}${e.note?`<p class="meta" style="margin:-6px 0 0">${esc(e.note)}</p>`:""}
+    <div class="meta">${esc([r.star, r.pipeline_classification && "pipeline: " + r.pipeline_classification, r.run].filter(Boolean).join(" · "))}</div>
+    <div class="tests">${tests.map(testHTML).join("")}</div>
+    ${pr?`<div class="box prereg"><h4>Next test: frozen predictions</h4>
+      <p style="margin:0 0 6px">${esc(pr.n_transits)} transit times from ${esc(pr.first_utc)} to ${esc(pr.last_utc)} UTC (timing σ ${esc(pr.sigma_hours.join("–"))} h), written ${esc(String(pr.made_utc).replace("T"," ").replace("Z"," UTC"))}, before any of that data existed.</p>
+      <p style="margin:0 0 6px" class="meta">${esc(pr.rule)}</p>
+      <div class="meta">SHA-256 <code>${esc(pr.sha256)}</code> · committed in ${esc(pr.committed_in||"")}</div></div>`:""}
+    ${(r.open||[]).length?`<div class="box"><h4>Still needed</h4><ul>${r.open.map(o => `<li>${esc(o)}</li>`).join("")}</ul></div>`:""}
+  </div>`;
+  const head = `<div class="fu-head" style="--c:color-mix(in srgb, var(--${st.c}) 65%, var(--card))"><div><h3>${esc(r.target)}${r.signal_id?` <small>${esc(r.signal_id)}</small>`:""}</h3><p>${esc(r.headline||"")}</p></div>
+    <span class="tag" style="--c:var(--card);font-size:13px">${esc(st.l)}</span></div>`;
+  return collapsed
+    ? `<article class="fu mini">${head}<details><summary>Show ${tests.length} test${tests.length===1?"":"s"}</summary>${body}</details></article>`
+    : `<article class="fu">${head}${body}</article>`;
+}
+const FU_FILTERS = {all:"All", candidate:"Candidates", meets:"Meets FPP/NFPP", false_positive:"Likely false positive", dropped:"Dropped"};
+state.fu = state.fu || {filter:"all", sort:"fpp", open:new Set()};
+function fuMeets(r){ return r.tri_fpp != null && r.tri_fpp < 0.015 && r.tri_nfpp < 0.001; }
+function campaignTable(label, recs){
+  const f = state.fu.filter;
+  let rows = recs.filter(r => f === "all" || (f === "meets" ? fuMeets(r) : r.status === f));
+  const num = (x, big=9) => x == null ? big : x;
+  const sorters = {fpp: r => num(r.tri_fpp), nfpp: r => num(r.tri_nfpp), period: r => r.ephemeris.period_d,
+                   radius: r => num(r.ephemeris.radius_earth_at_detection, 99), depth: r => -r.ephemeris.depth_ppm};
+  rows = rows.slice().sort((a,b) => sorters[state.fu.sort](a) - sorters[state.fu.sort](b));
+  const counts = Object.fromEntries(Object.keys(FU_FILTERS).map(k => [k, recs.filter(r => k === "all" || (k === "meets" ? fuMeets(r) : r.status === k)).length]));
+  const mini = t => { const k = VERDICT[t.verdict] || {c:"gray"}; return `<i class="vdot" style="--c:var(--${k.c})" title="${esc(t.name)}: ${esc((VERDICT[t.verdict]||{l:t.verdict}).l)}"></i>`; };
+  const th = (k, l) => `<th data-fusort="${k}" class="${state.fu.sort===k?"sorted asc":""}">${l}</th>`;
+  return `<h3 class="ph" style="margin:30px 0 8px">${esc(label)} · ${recs.length} flagged signals</h3>
+    <p class="meta" style="margin:0 0 10px">Sorted by TRICERATOPS FPP (lower is better). Click a row for every test, the plots and the scenario probabilities. Dots: one per test, in order (vetting, seasons, SAP, random phases, detrending, Gaia, TRICERATOPS).</p>
+    <div class="chips" style="margin-bottom:10px">${Object.entries(FU_FILTERS).map(([k,l]) => `<button class="chip ${f===k?"on":""}" data-fufilter="${k}" style="--c:var(--yellow)">${l} (${counts[k]})</button>`).join("")}</div>
+    <div class="panel scroll"><table class="tbl fu-tbl"><thead><tr><th>Star</th>${th("period","P (d)")}${th("depth","Depth (ppm)")}${th("radius","R (R⊕)")}<th>Tests</th>${th("fpp","FPP")}${th("nfpp","NFPP")}<th>Status</th></tr></thead><tbody>
+    ${rows.map(r => { const id = r.target.replace(/ /g,"") + "_" + (r.signal_id||""); const st = FU_STATUS[r.status] || {l:r.status, c:"gray"}; const open = state.fu.open.has(id);
+      return `<tr class="r ${open?"sel":""}" data-fuid="${id}"><td><b>${esc(r.target)}</b> <span class="meta">${esc(r.signal_id||"")}</span></td>
+        <td class="num">${fmt(r.ephemeris.period_d,6)}</td><td class="num">${esc(r.ephemeris.depth_ppm)}</td><td class="num">${r.ephemeris.radius_earth_at_detection ?? "–"}</td>
+        <td>${(r.tests||[]).map(mini).join("")}</td>
+        <td class="num">${r.tri_fpp != null ? r.tri_fpp.toFixed(3) : "–"}</td><td class="num">${r.tri_nfpp != null ? r.tri_nfpp.toFixed(4) : "–"}</td>
+        <td><span class="tag ${st.c==="red"?"dk":""}" style="--c:var(--${st.c})">${esc(st.l)}</span>${fuMeets(r)?` ${vtag("meets")}`:""}</td></tr>`
+        + (open ? `<tr class="fu-detail"><td colspan="8">${fuCard(r, false)}</td></tr>` : ""); }).join("")}
+    </tbody></table></div>`;
+}
 function renderFollowup(){
   const F = DATA.followup || [];
   $("#fusec").hidden = !F.length;
   if (!F.length) return;
-  const card = r => {
-    const st = FU_STATUS[r.status] || {l:r.status, c:"gray"}, e = r.ephemeris || {}, tests = r.tests || [];
-    const counts = {}; tests.forEach(t => counts[t.verdict] = (counts[t.verdict]||0) + 1);
-    const kv = [["Period (d)", e.period_d], ["T0 (BTJD)", e.t0_btjd], ["Duration (h)", e.duration_h], ["Depth (ppm)", e.depth_ppm], ["Radius (R⊕)", e.radius_earth_at_detection]]
-      .filter(x => x[1] != null).map(([k,v]) => `<div><b>${k}</b><span>${esc(v)}</span></div>`).join("");
-    const pr = r.preregistration;
-    const body = `<div class="fu-body">
-      <div class="score">${Object.keys(VERDICT).filter(v => counts[v]).map(v => `${vtag(v)}<b style="margin-right:8px">× ${counts[v]}</b>`).join("")}</div>
-      ${kv?`<div class="kv">${kv}</div>`:""}${e.note?`<p class="meta" style="margin:-6px 0 0">${esc(e.note)}</p>`:""}
-      <div class="meta">${esc([r.star, r.pipeline_classification && "pipeline: " + r.pipeline_classification, r.run].filter(Boolean).join(" · "))}</div>
-      <div class="tests">${tests.map(testHTML).join("")}</div>
-      ${pr?`<div class="box prereg"><h4>Next test: frozen predictions</h4>
-        <p style="margin:0 0 6px">${esc(pr.n_transits)} transit times from ${esc(pr.first_utc)} to ${esc(pr.last_utc)} UTC (timing σ ${esc(pr.sigma_hours.join("–"))} h), written ${esc(String(pr.made_utc).replace("T"," ").replace("Z"," UTC"))}, before any of that data existed.</p>
-        <p style="margin:0 0 6px" class="meta">${esc(pr.rule)}</p>
-        <div class="meta">SHA-256 <code>${esc(pr.sha256)}</code> · committed in ${esc(pr.committed_in||"")}</div></div>`:""}
-      ${(r.open||[]).length?`<div class="box"><h4>Still needed</h4><ul>${r.open.map(o => `<li>${esc(o)}</li>`).join("")}</ul></div>`:""}
-    </div>`;
-    const head = `<div class="fu-head" style="--c:color-mix(in srgb, var(--${st.c}) 65%, var(--card))"><div><h3>${esc(r.target)}</h3><p>${esc(r.headline||"")}</p></div>
-      <span class="tag" style="--c:var(--card);font-size:13px">${esc(st.l)}</span></div>`;
-    return r.status === "candidate"
-      ? `<article class="fu">${head}${body}</article>`
-      : `<article class="fu mini">${head}<details><summary>Show ${tests.length} test${tests.length===1?"":"s"}</summary>${body}</details></article>`;
-  };
-  const open = F.filter(r => r.status === "candidate"), rest = F.filter(r => r.status !== "candidate");
-  $("#fu").innerHTML = (open.length ? open.map(card).join("") : `<p class="meta">No candidate is open.</p>`)
-    + (rest.length ? `<h3 class="ph" style="margin:30px 0 12px">Also followed up</h3>` + rest.map(card).join("") : "");
+  const hand = F.filter(r => !r.campaign);
+  const camps = {};
+  F.filter(r => r.campaign).forEach(r => (camps[r.campaign] = camps[r.campaign] || []).push(r));
+  const open = hand.filter(r => r.status === "candidate"), rest = hand.filter(r => r.status !== "candidate");
+  $("#fu").innerHTML = open.map(r => fuCard(r, false)).join("")
+    + Object.entries(camps).map(([l, recs]) => campaignTable(l, recs)).join("")
+    + (rest.length ? `<h3 class="ph" style="margin:30px 0 12px">Also followed up (first campaign)</h3>` + rest.map(r => fuCard(r, true)).join("") : "");
+  $("#fu").querySelectorAll("[data-fufilter]").forEach(b => b.onclick = () => { state.fu.filter = b.dataset.fufilter; renderFollowup(); });
+  $("#fu").querySelectorAll("[data-fusort]").forEach(b => b.onclick = () => { state.fu.sort = b.dataset.fusort; renderFollowup(); });
+  $("#fu").querySelectorAll("tr[data-fuid]").forEach(tr => tr.onclick = () => {
+    const id = tr.dataset.fuid; state.fu.open.has(id) ? state.fu.open.delete(id) : state.fu.open.add(id); renderFollowup(); });
 }
 
 /* ---------- new data (planet-agent scout sectors) */

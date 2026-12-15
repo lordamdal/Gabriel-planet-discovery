@@ -162,3 +162,17 @@ def test_followup_records_images_and_export(tmp_path):
 
     html = web.export(tmp_path / "runs", tmp_path / "out.html").read_text()
     assert "data:image/png;base64," in html and '"followup"' in html
+
+
+def test_payload_is_cached_and_rebuilt_on_change(tmp_path):
+    run = _fake_run(tmp_path / "runs")
+    rc = web.RunCache(tmp_path / "runs", recheck_s=3600)
+    a, ga = rc.payload()
+    assert rc.payload()[0] is a                     # within recheck_s: no re-check at all
+    assert gzip.decompress(ga) == a
+    rc.recheck_s = 0
+    assert rc.payload()[0] == a                     # re-checked, nothing changed
+    (run / "summary.json").write_text((run / "summary.json").read_text().replace("TIC 1", "TIC 9"))
+    import os
+    os.utime(run / "summary.json", (1, 1))          # a different stamp, whatever the clock resolution
+    assert b"TIC 9" in rc.payload()[0]
