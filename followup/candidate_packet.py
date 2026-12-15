@@ -195,7 +195,19 @@ fit["rho_star_gcc"] = q(rho)
 fit["a_rs"] = q(aR)
 fit["inc_deg"] = q(np.degrees(inc))
 fit["t14_h"] = q(t14)
-fit["depth_ppm_approx"] = q(ch[:, 2] ** 2 * 1e6)
+fit["rp_rs_squared_ppm"] = q(ch[:, 2] ** 2 * 1e6)
+# observed transit depth: 1 - flux at mid-transit of the limb-darkened model, for 400 posterior samples
+_pm = batman.TransitParams()
+_pm.t0, _pm.per, _pm.ecc, _pm.w, _pm.u, _pm.limb_dark = 0.0, 1.0, 0.0, 90.0, u, "quadratic"
+_pm.rp, _pm.a, _pm.inc = 0.03, 10.0, 90.0
+_tm = batman.TransitModel(_pm, np.array([0.0]))
+_dd = []
+for j in np.random.choice(len(ch), min(400, len(ch)), replace=False):
+    _pm.per, _pm.rp, _pm.a = ch[j, 1], ch[j, 2], aR[j]
+    _pm.inc = np.degrees(inc[j])
+    _dd.append((1 - _tm.light_curve(_pm)[0]) * 1e6)
+fit["depth_ppm_approx"] = q(np.array(_dd))
+fit["depth_note"] = "depth_ppm_approx = 1 - model flux at mid-transit (limb darkened), TESS-SPOC scale"
 R = st.get("rad")
 if R:
     Rs = R + (st.get("e_rad") or 0.05 * R) * np.random.randn(len(ch))
