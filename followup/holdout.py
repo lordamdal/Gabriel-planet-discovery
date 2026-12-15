@@ -1,6 +1,8 @@
 """Out-of-sample test: fit P and T0 on data up to sector 69 only (TESS-SPOC + TESSCut 61-67),
 then measure sectors 87-98 at the predicted times without refitting, against random phases.
-usage: python holdout.py candidate.json [TRAIN_MAX_SECTOR=69] [TEST_MIN_SECTOR=87]
+usage: python holdout.py candidate.json [TRAIN_MAX_SECTOR=69] [TEST_MIN_SECTOR=87] [spoc]
+With "spoc", the fit uses only the TESS-SPOC light curves (the data the search used), not our
+TESSCut photometry of sectors <= TRAIN_MAX, so a glitch in that photometry cannot steer the fit.
 (sectors whose photometry is broken are dropped by scout.new_sector_lightcurve)"""
 import json
 import sys
@@ -22,6 +24,7 @@ from planet_agent.detrend import flatten
 c = json.load(open(sys.argv[1]))
 TRAIN_MAX = int(sys.argv[2]) if len(sys.argv) > 2 else 69
 TEST_MIN = int(sys.argv[3]) if len(sys.argv) > 3 else 87
+SPOC_ONLY = len(sys.argv) > 4 and sys.argv[4] == "spoc"
 target, s, st = c["target"], c["signal"], c["star"]
 P0, T00, D = float(s["period"]), float(s["t0"]), float(s["duration"])
 cache = default_home() / "cache"
@@ -47,6 +50,8 @@ ALL = LightCurveData(target, *[np.r_[getattr(A, k), getattr(B, k)] for k in ("ti
 o = np.argsort(ALL.time)
 ALL = LightCurveData(target, *[getattr(ALL, k)[o] for k in ("time", "flux", "flux_err", "sector")])
 train = ALL.sector <= TRAIN_MAX
+if SPOC_ONLY:
+    train &= np.isin(ALL.sector, used)
 test = ALL.sector >= TEST_MIN
 print(f"train: sectors {sorted(set(ALL.sector[train].tolist()))}")
 print(f"test:  sectors {sorted(set(ALL.sector[test].tolist()))}")

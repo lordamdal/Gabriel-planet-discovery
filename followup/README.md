@@ -15,7 +15,7 @@ with `srun` die when the login session ends.
 | `scout_control.py` | Does our TESSCut aperture photometry recover the dip in sectors where the official light curve shows it? | `scout_control.py TARGET P T0 DUR_H DEPTH_PPM RA DEC SECTORS` |
 | `scout_split.py` | In new sectors, is the dip at the predicted time or offset, per time range? (sector groups are set for TIC 32154846; edit `groups`) | `scout_split.py TARGET P T0 DUR_H DEPTH_PPM RA DEC` |
 | `joint_search.py` | With all data, where does the period land and is the dip in every time range? (labels set for TIC 32154846) | `joint_search.py candidate.json` |
-| `holdout.py` | Prediction test: fit on early sectors only, measure later sectors at the predicted times without refitting. | `holdout.py candidate.json [TRAIN_MAX=69] [TEST_MIN=87]` |
+| `holdout.py` | Prediction test: fit on early sectors only, measure later sectors at the predicted times without refitting. Add `spoc` to fit on the TESS-SPOC light curves only (a glitch in our own TESSCut photometry can otherwise steer the fit). | `holdout.py candidate.json [TRAIN_MAX=69] [TEST_MIN=87] [spoc]` |
 | `tesscut_centroid.py` | Difference-image centroid on TESSCut cutouts: where is the in-transit light loss? | `tesscut_centroid.py candidate.json [outdir]` |
 | `pixel_depth_map.py` | PSF amplitude of the dimming at the target and at each Gaia neighbour, against random phases. | `pixel_depth_map.py candidate.json [outdir] [N_NULL]` |
 | `check_preregistration.py` | Do frozen transit predictions hold in data taken after they were written? Verifies the SHA-256 first. | `check_preregistration.py PREREG.json RA DEC [MIN_SECTOR]` |
@@ -24,6 +24,7 @@ with `srun` die when the login session ends.
 | `review_new.sh` | Runs `deepcheck.py` and `redetrend.py` once on every unreviewed `new_candidate` in matching runs. | `review_new.sh RUN_PATTERN [AUTHOR]` |
 | `summarize_review.py` | One line per reviewed signal: seasons, SAP, random phases, detrending; survives or drop. | `summarize_review.py REVIEW_DIR` |
 | `gaia_recheck.py` | Reruns the Gaia DR3 neighbour check where a run could not reach Gaia. | `gaia_recheck.py RUN_PATTERN OUT.json` |
+| `build_followup_batch.py` | Follow-up records for every new_candidate of a large search; with PIXEL_DIR also the hold-out and pixel tests. | `build_followup_batch.py RUN_PATTERN REVIEW_DIR TRI_DIR LABEL [PIXEL_DIR]` |
 | `build_followup.py` | Writes the dashboard's Follow-up records from the outputs above (written for the December 2026 checks). | `build_followup.py` |
 
 Rules: every number in a follow-up record must come from one of these outputs, and passing

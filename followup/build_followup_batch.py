@@ -1,12 +1,14 @@
 """Follow-up records for every new_candidate of a large search, for the dashboard's Follow-up tab.
 
-usage: python build_followup_batch.py RUN_PATTERN REVIEW_DIR TRI_DIR CAMPAIGN_LABEL
+usage: python build_followup_batch.py RUN_PATTERN REVIEW_DIR TRI_DIR CAMPAIGN_LABEL [PIXEL_DIR]
 
 Reads, for each new_candidate signal in finished runs matching RUN_PATTERN:
   - the candidate record (pipeline vetting, star, cross-match) and its diagnostic plot,
   - review_new.sh outputs in REVIEW_DIR (seasons, SAP, random phases, detrending),
   - REVIEW_DIR/gaia_recheck.json, or the run's own Gaia check,
   - TRICERATOPS results in TRI_DIR,
+  - optionally PIXEL_DIR/<TIC>/ with holdout.py output (holdout_spoc.txt, else holdout.txt),
+    tesscut_centroid.py output (centroid.txt) and pixel_depth_map.py output (pixelmap.txt),
 and writes $PLANET_AGENT_HOME/followup/<TIC>_<signal>.json (figures copied to followup/img/).
 Hand-written records (e.g. TIC32154846.json) are never touched. Every number is copied from
 those files. Verdict words are the same rules as summarize_review.py; no verdict says
@@ -14,6 +16,7 @@ those files. Verdict words are the same rules as summarize_review.py; no verdict
 """
 import glob
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -21,6 +24,7 @@ from pathlib import Path
 from planet_agent.config import default_home
 
 pat, rdir, tdir, label = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]
+pdir = Path(sys.argv[5]) if len(sys.argv) > 5 else None
 home = default_home()
 out = home / "followup"
 img = out / "img"
@@ -37,6 +41,79 @@ SCEN = {"TP": "planet on target", "PTP": "planet + companion", "STP": "planet on
         "SEBx2P": "EB on comp., 2xP", "NTP": "planet, neighbour", "NEB": "EB, neighbour",
         "NEBx2P": "EB, neighbour, 2xP", "BTP": "planet, background", "BEB": "EB, background",
         "BEBx2P": "EB, backgr., 2xP"}
+
+
+def pixel_tests(d):
+    """Tests from holdout.py, tesscut_centroid.py and pixel_depth_map.py text output in d."""
+    tests, done = [], set()
+    ho = d / "holdout_spoc.txt" if (d / "holdout_spoc.txt").exists() else d / "holdout.txt"
+    if ho.exists():
+        t = ho.read_text()
+        tr = re.search(r"TRAIN fit: P ([\d.]+) d.*?depth (-?\d+) \+- (\d+) ppm, SNR ([\d.]+)", t)
+        te = re.search(r"TEST \(sectors >= (\d+).*?: (\d+) transits\s+at predicted times: (-?\d+) \+- (\d+) ppm; "
+                       r"random-phase std (\d+); z (-?[\d.]+); fraction of random phases as deep ([\d.]+); status (\w+)", t, re.S)
+        sp = re.search(r"timing uncertainty from the SNR-1 range: \+-([\d.]+) h", t)
+        sc = re.search(r"scan \(h: ppm\): (.*)", t)
+        if tr and te:
+            ok = te.group(8) == "dip_at_predicted_time"
+            scan = [x.split(":") for x in sc.group(1).split(", ")] if sc else []
+            tests.append({"name": "Hold-out prediction (new sectors)", "verdict": "pass" if ok else "fail",
+                          "question": "Fit only on sectors up to 69; is the dip at the predicted times in later sectors the fit never saw?",
+                          "result": f"fit: P {float(tr.group(1)):.6f} d, {tr.group(2)} ± {tr.group(3)} ppm (SNR {tr.group(4)}); "
+                                    f"sectors ≥ {te.group(1)}: {te.group(2)} transits, {te.group(3)} ± {te.group(4)} ppm at the predicted "
+                                    f"times, z {te.group(6)} against random phases (std {te.group(5)} ppm), "
+                                    f"{float(te.group(7)) * 100:.1f}% of random phases as deep",
+                          "explanation": (("The dip is where the early data said it would be."
+                                           + (f" But the depths differ by {abs(int(te.group(3)) - int(tr.group(2))) / (int(te.group(4)) ** 2 + int(tr.group(3)) ** 2) ** 0.5:.1f}σ "
+                                              "(TESSCut photometry can dilute differently, or the signal is not a clean transit)."
+                                              if abs(int(te.group(3)) - int(tr.group(2))) > 3 * (int(te.group(4)) ** 2 + int(tr.group(3)) ** 2) ** 0.5 else ""))
+                                          if ok else
+                                          "The expected dip is not seen at the predicted times. The new sectors use TESSCut "
+                                          "aperture photometry, whose dilution can differ, so this weakens the signal rather than rules it out."),
+                          "source": f"holdout.py ({'fit on TESS-SPOC light curves only' if ho.name == 'holdout_spoc.txt' else 'fit on TESS-SPOC + TESSCut'})"
+                                    + (f"; timing uncertainty ±{sp.group(1)} h at the last epoch" if sp else ""),
+                          "scan": {"hours": [float(h) for h, _ in scan], "ppm": [int(v) for _, v in scan]} if scan else None,
+                          "key": True})
+            done.add("holdout")
+    ce = d / "centroid.txt"
+    if ce.exists():
+        t = ce.read_text()
+        m = re.search(r"observed (-?[\d.]+) -> (-?[\d.]+) sigma", t)
+        b = re.search(r"best source position: .*?\(offset ([\d.]+)\"\).*?chi2_min/dof (\d+)/(\d+)", t)
+        if m:
+            z = float(m.group(2))
+            tests.append({"name": "Difference image at the target", "verdict": "pass" if z >= 3 else "weak",
+                          "question": "Is there in-transit light loss at the target's position in the TESSCut pixels?",
+                          "result": f"amplitude at the target {z:.1f}σ above 30 random phases",
+                          "explanation": ("The position fit itself is not usable" + (f" (best position {b.group(1)}″ away at the "
+                                          f"grid edge, χ²/dof {int(b.group(2)) / int(b.group(3)):.0f})" if b else "")
+                                          + ": this says light is lost near the target, not which star loses it."),
+                          "source": "tesscut_centroid.py"})
+            done.add("centroid")
+    pm = d / "pixelmap.txt"
+    if pm.exists():
+        rows = re.findall(r"^  (target \(TIC\)|Gaia DR3 \d+)\s+G=\s*(\S+)\s+sep\s+([\d.]+)\".*?z\s+(-?[\d.]+)", pm.read_text(), re.M)
+        if rows:
+            zt = float(rows[0][3])
+            nb = sorted(rows[1:], key=lambda r: -float(r[3]))
+            znb = float(nb[0][3]) if nb else float("-inf")
+            if zt >= 3 and znb < zt - 1:
+                v, ex = "pass", "The target gives the most significant dimming."
+            elif zt < 2 and znb >= 3:
+                v, ex = "weak", "The target's own amplitude is not significant while neighbours' are: the dimming may not be on the target."
+            elif zt >= 3:
+                v, ex = "inconclusive", "The target and nearby faint stars score alike; 21″ TESS pixels cannot separate them."
+            else:
+                v, ex = "inconclusive", "No source stands out from the random phases; too noisy to tell which star dims."
+            bars = [{"label": "target", "sigma": zt}] + [{"label": f"G={r[1]} at {float(r[2]):.0f}″", "sigma": float(r[3])} for r in nb[:5]]
+            tests.append({"name": "Which star dims (pixel PSF fit)", "verdict": v,
+                          "question": "Fit a PSF at the target and at each Gaia star within 60″: which one's dimming is significant?",
+                          "result": f"target z {zt:.2f}; most significant neighbour z {znb:.2f}" if nb else f"target z {zt:.2f}",
+                          "explanation": ex, "source": "pixel_depth_map.py (60 random phases)",
+                          "bars": bars, "bars_unit": "z against random phases",
+                          "image": copy_fig(next(iter(d.glob("pixeldepth_*.png")), None))})
+            done.add("pixel")
+    return tests, done
 
 
 def copy_fig(src):
@@ -151,6 +228,12 @@ for f in sorted(glob.glob(str(home / "runs" / f"*{pat}*" / "candidates" / "*.jso
                       "bars_unit": "% probability, most likely scenarios",
                       "key": True})
 
+    pdone = set()
+    if pdir and (pdir / key.split("_")[0]).is_dir():
+        ptests, pdone = pixel_tests(pdir / key.split("_")[0])
+        tests += ptests
+    ho_fail = any(t["name"].startswith("Hold-out") and t["verdict"] == "fail" for t in tests)
+
     if review_verdict is False:
         status, head = "dropped", "Dropped by the hand review."
     elif tri and tri["FPP_mean"] >= 0.5:
@@ -161,6 +244,10 @@ for f in sorted(glob.glob(str(home / "runs" / f"*{pat}*" / "candidates" / "*.jso
                 if tri and tri["FPP_mean"] < 0.015 and tri["NFPP_mean"] < 0.001 else
                 "Passes the hand review." + (f" TRICERATOPS FPP {tri['FPP_mean']:.3f}." if tri else " TRICERATOPS not run yet.")
                 if review_verdict else "Not reviewed by hand yet.")
+        if ho_fail:
+            head = "The expected dip was not seen in the new sectors (hold-out test). " + head
+        elif "holdout" in pdone:
+            head = "The dip recurred at the predicted times in new sectors (hold-out test). " + head
     rec = {"target": c["target"], "signal_id": c["signal_id"], "status": status, "campaign": label,
            "headline": head, "run": run.name, "pipeline_classification": "new_candidate",
            "star": ", ".join(x for x in [f"Teff {st['Teff']:.0f} K" if st.get("Teff") else "",
@@ -171,7 +258,8 @@ for f in sorted(glob.glob(str(home / "runs" / f"*{pat}*" / "candidates" / "*.jso
                          "radius_earth_at_detection": round(v["implied_radius_earth"], 2) if v.get("implied_radius_earth") else None},
            "tri_fpp": tri["FPP_mean"] if tri else None, "tri_nfpp": tri["NFPP_mean"] if tri else None,
            "tests": tests,
-           "open": ["TRICERATOPS" if not tri else None, "Pixel-level test (which star dims)",
+           "open": ["TRICERATOPS" if not tri else None,
+                    "Pixel-level test (which star dims)" if "pixel" not in pdone else "Which star dims: needs imaging finer than TESS pixels",
                     "Ground-based photometry or high-resolution imaging", "ExoFOP check by a person"]}
     rec["open"] = [x for x in rec["open"] if x]
     (out / f"{key}.json").write_text(json.dumps(rec, indent=1, ensure_ascii=False))
