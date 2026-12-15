@@ -184,6 +184,30 @@ TRICERATOPS so far, best first (FPP = probability of any false-positive scenario
 
 Reading: almost every flagged signal is a real, repeating dip in the light curve; the hand review cannot tell a planet from an eclipsing binary blended in from a neighbour. The field next to the Large Magellanic Cloud is crowded, and most stars have faint Gaia neighbours that could produce the dip if they were eclipsing binaries. TRICERATOPS and, later, ground-based photometry and high-resolution imaging decide that.
 
+## The five that meet the TRICERATOPS numbers: hold-out and pixel tests (15 December)
+
+Slurm jobs 329128 and 329135. Hold-out: fit on TESS-SPOC light curves of sectors <= 69 only
+(`followup/holdout.py ... 69 87 spoc`), then measure sectors 87-98 (TESSCut photometry) at the predicted
+times without refitting. Pixel tests: `tesscut_centroid.py` (light loss at the target against 30 random
+phases; its position fit is not usable) and `pixel_depth_map.py` (PSF fit at the target and every Gaia
+star within 60", against 60 random phases).
+
+| Star | Period | Hold-out: fit depth -> new sectors | z | Light loss at target | Which star dims |
+|---|---|---|---|---|---|
+| TIC 150032444 | 1.160 d | 180 +- 17 -> 183 +- 31 ppm (168 transits) | 3.2 | 10.5 sigma | target z 3.5; faint stars 2-15" away alike |
+| TIC 29778632 | 25.63 d | 667 +- 33 -> 913 +- 84 ppm (9 transits) | 4.3 | 6.4 sigma | too noisy |
+| TIC 150029903 | 21.16 d | 872 +- 70 -> 1318 +- 74 ppm (16 transits), depths differ 4.4 sigma | 6.4 | 4.5 sigma | too noisy |
+| TIC 30194759 | 13.95 d | 1437 +- 85 -> 844 +- 119 ppm (23 transits), depths differ 4.1 sigma | 4.2 | 2.2 sigma | too noisy |
+| TIC 149217322 | 1.085 d | 307 +- 21 -> 10 +- 34 ppm (298 transits): expected dip not seen | 0.2 | 3.6 sigma | target z 1.0; neighbours up to z 5 |
+
+Reading: four of the five dips recur at the predicted times in data the fit never saw; TIC 150032444 and
+TIC 29778632 also keep their depth. TIC 149217322's dip is not seen in the new sectors and the pixels do
+not put it on the target, so it drops from the top. TESS pixels (21") cannot say which star dims for any
+of them; that needs high-resolution imaging or ground-based photometry. All remain candidates.
+
+The first hold-out fit of TIC 30194759 (with our TESSCut photometry in the training data) locked onto a
+deep event in that photometry (P 13.905 d, 4036 ppm) instead of the search signal; hence the `spoc` option.
+
 ## Incidents and fixes
 
 - GPU memory: the box search now sizes its chunks from free GPU memory and halves them on out-of-memory (commit 616bcbd); the 24 GB A30 cards no longer fail on long light curves.
@@ -193,6 +217,6 @@ Reading: almost every flagged signal is a real, repeating dip in the light curve
 
 ## Next
 
-- Finish the search, review every new flag, Gaia and TRICERATOPS for each survivor.
-- Rank survivors by TRICERATOPS FPP/NFPP; pixel-level tests on the best; a person checks ExoFOP.
+- A person checks ExoFOP for TIC 150032444, 29778632, 150029903 and 30194759.
+- High-resolution imaging or ground-based photometry to tell which star dims.
 - Nothing is submitted anywhere (ExoFOP, CTOI) without the repository owner's decision.
