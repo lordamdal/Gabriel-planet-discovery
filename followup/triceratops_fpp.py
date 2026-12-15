@@ -48,7 +48,16 @@ def local_search_tesscut(target, sector):
         if p.name.startswith(f"tess-s{int(sector):04d}-") and f"_{ra:.6f}_{dec:.6f}_" in p.name:
             return _Local(p)
     print(f"sector {sector}: no cached cutout, asking MAST", flush=True)
-    return _orig_search(target=target, sector=sector)
+    try:
+        return _orig_search(target=target, sector=sector)
+    except Exception:
+        # TRICERATOPS catches this and silently skips the sector; remember it so the aperture
+        # list can be kept in step with target.pix_coords
+        FAILED.add(int(sector))
+        raise
+
+
+FAILED: set = set()
 
 
 _orig_search = lightkurve.search_tesscut
@@ -70,12 +79,19 @@ print(near[[c for c in ("ID", "Tmag", "ra", "dec", "sep (arcsec)", "PA (deg)") i
 
 # sanity check: the target sits inside (or next to) each sector's aperture
 aps = [np.array(a) for a in ap_pixels]
+if FAILED:
+    print(f"cutout download failed for sectors {sorted(FAILED)}; left out of the field model", flush=True)
+    keep = [i for i, sec in enumerate(ap_sectors) if sec not in FAILED]
+    ap_sectors = [ap_sectors[i] for i in keep]
+    aps = [aps[i] for i in keep]
+if len(aps) != len(target.pix_coords):
+    sys.exit(f"{len(aps)} apertures but {len(target.pix_coords)} sectors in the field model; stop.")
 bad = []
 for sec, ap, pc in zip(ap_sectors, aps, target.pix_coords):
     dist = np.min(np.hypot(ap[:, 0] - pc[0, 0], ap[:, 1] - pc[0, 1]))
     if dist > 1.0:
-        print(f"sector {sec}: target at {pc[0]} is {dist:.1f} px from the aperture; frames disagree "
-              "(e.g. the cutout and the TESS-SPOC aperture are on different CCDs); sector left out", flush=True)
+        print(f"sector {sec}: target at {pc[0]} is {dist:.1f} px from the aperture; frames disagree; "
+              "sector left out", flush=True)
         bad.append(sec)
 if bad:
     good = [i for i, sec in enumerate(ap_sectors) if sec not in bad]
@@ -110,7 +126,7 @@ for tab in tables:
 top = sorted(((k, float(np.mean(v))) for k, v in scen.items()), key=lambda x: -x[1])[:10]
 res = {"input": str(prep), "triceratops": "1.1.0", "n_runs": n_runs, "n_draws": n_draws,
        "contrast_curve": None, "period": meta["period"], "depth_central": meta["depth_central"],
-       "sectors": meta["sectors"], "field_model_sectors": ap_sectors, "field_model_sectors_dropped": bad, "bin_min": meta["bin_min"], "flux_err": meta["flux_err"],
+       "sectors": meta["sectors"], "field_model_sectors": ap_sectors, "field_model_sectors_dropped": bad, "cutout_failed": sorted(FAILED), "bin_min": meta["bin_min"], "flux_err": meta["flux_err"],
        "FPP": fpp, "NFPP": nfpp, "FPP_mean": float(np.mean(fpp)), "FPP_std": float(np.std(fpp)),
        "NFPP_mean": float(np.mean(nfpp)), "NFPP_std": float(np.std(nfpp)),
        "top_scenarios": [{"scenario": k.split("|")[0], "ID": k.split("|")[1], "prob": p} for k, p in top],
